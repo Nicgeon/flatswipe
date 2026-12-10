@@ -383,6 +383,7 @@
           <p class="view-subtitle">Wer sich auf deine Anzeigen meldet – und wie weit ihr seid.</p>
         </div>
       </div>
+      <div id="ka-banner" class="ka-banner" hidden></div>
       <div id="ll-inbox-body"></div>
     </div>
   </div>
@@ -876,6 +877,50 @@
         <textarea id="ll-c-notes" rows="6" maxlength="5000" aria-label="Notizen"></textarea>
       </section>
     </div>
+  </div>
+</div>
+
+<!-- Kleinanzeigen verbinden -->
+<div id="ka-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card ka-card" role="dialog" aria-modal="true" aria-labelledby="ka-title">
+    <div class="sheet-head"><h3 id="ka-title">Mit Kleinanzeigen verbinden</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <div id="ka-step-form">
+      <p class="notify-sub">Flatswipe meldet sich in einem Browser auf dem Server bei Kleinanzeigen an und holt deine Nachrichten ab.
+        Kleinanzeigen sieht automatisierte Zugriffe nicht gern – <b>zum Ausprobieren am besten ein Testkonto</b> nehmen.</p>
+      <div class="field-group"><label for="ka-email">E-Mail deines Kleinanzeigen-Kontos</label><input type="email" id="ka-email" maxlength="254" autocomplete="off"></div>
+      <div class="field-group"><label for="ka-password">Passwort</label><input type="password" id="ka-password" maxlength="200" autocomplete="off"></div>
+      <label class="ll-doc"><input type="checkbox" id="ka-remember" checked> Passwort verschlüsselt speichern (für automatische Neuanmeldung)</label>
+      <button type="button" class="btn-primary" id="ka-start">Anmelden</button>
+      <p class="form-error" id="ka-error"></p>
+    </div>
+    <div id="ka-step-live" hidden>
+      <p class="notify-sub" id="ka-live-status">Flatswipe trägt E-Mail und Passwort ein. Fragt Kleinanzeigen nach einer Bestätigung (Captcha, Code), klick und tipp einfach hier im Bild.</p>
+      <div class="ka-screen-wrap"><img id="ka-screen" alt="Kleinanzeigen-Anmeldung (live)" width="1000" height="760"></div>
+      <div class="ka-controls">
+        <input type="text" id="ka-type" maxlength="200" placeholder="Text eingeben (z. B. Code)" aria-label="Text an die Seite senden">
+        <button type="button" class="btn-secondary compact" id="ka-type-send">Tippen</button>
+        <button type="button" class="btn-ghost compact" data-ka-key="Enter">Enter</button>
+        <button type="button" class="btn-ghost compact" data-ka-key="Tab">Tab</button>
+        <button type="button" class="btn-ghost compact" data-ka-key="Backspace" aria-label="Löschen">⌫</button>
+        <button type="button" class="btn-ghost compact" data-ka-scroll="-400" aria-label="Nach oben scrollen">↑</button>
+        <button type="button" class="btn-ghost compact" data-ka-scroll="400" aria-label="Nach unten scrollen">↓</button>
+      </div>
+      <button type="button" class="btn-ghost" id="ka-cancel">Abbrechen</button>
+    </div>
+  </div>
+</div>
+
+<!-- Diagnose -->
+<div id="ka-diag-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="ka-diag-title">
+    <div class="sheet-head"><h3 id="ka-diag-title">Diagnose</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <p class="notify-sub">Öffnet deine Kleinanzeigen-Nachrichten und zeichnet nur den <b>Aufbau</b> auf: Adressen ohne IDs, Feldnamen und Typen –
+      keine Namen, keine Texte. Daraus baut die Entwicklung den Abruf. Bitte unten kopieren und weitergeben.</p>
+    <button type="button" class="btn-primary" id="ka-diag-run">Diagnose starten</button>
+    <textarea id="ka-diag-out" rows="12" readonly aria-label="Ergebnis der Diagnose"></textarea>
+    <button type="button" class="btn-secondary" id="ka-diag-copy">Kopieren</button>
   </div>
 </div>
 

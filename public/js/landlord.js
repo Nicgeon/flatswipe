@@ -26,6 +26,7 @@
 
   // ── Übersicht ─────────────────────────────────────────────
   async function loadInbox() {
+    loadKaBanner();
     const d = await api('/api/ll/overview');
     if (d.error) { $id('ll-inbox-body').innerHTML = `<p class="form-error">${esc(d.error)}</p>`; return; }
     Object.assign(ll, { stages: d.stages, ads: d.ads, contacts: d.contacts });
@@ -352,8 +353,104 @@
     hydrateIcons($id('ll-templates-body'));
   }
 
+  // ── Kleinanzeigen verbinden ───────────────────────────────
+  const KA_STATUS = { connected: 'verbunden', login: 'Anmeldung läuft', needs_login: 'bitte neu anmelden', error: 'Fehler', disconnected: 'nicht verbunden' };
+  const kaUi = { timer: null, url: null, vw: 1000, vh: 760 };
+
+  async function loadKaBanner() {
+    const d = await api('/api/ll/ka');
+    const el = $id('ka-banner');
+    if (d.error) { el.hidden = true; return; }
+    const c = d.connection;
+    el.hidden = false;
+    el.dataset.status = c.status;
+    el.innerHTML = c.status === 'connected'
+      ? `<span>${icon('check', 'sm')}Kleinanzeigen verbunden${c.account ? ` als <b>${esc(c.account)}</b>` : ''}</span>
+         <span class="ka-banner-actions"><button type="button" class="btn-ghost compact" data-ka="diag">Diagnose</button>
+         <button type="button" class="btn-ghost compact" data-ka="off">Trennen</button></span>`
+      : `<span>${icon('link', 'sm')}Kleinanzeigen: ${esc(KA_STATUS[c.status] || c.status)}${c.last_error ? ` – ${esc(c.last_error)}` : ''}</span>
+         <span class="ka-banner-actions"><button type="button" class="btn-primary btn-compact" data-ka="connect">${c.status === 'needs_login' ? 'Neu anmelden' : 'Verbinden'}</button></span>`;
+    hydrateIcons(el);
+    $id('ka-email').value = c.account || '';
+  }
+
+  function stopKaPolling() { clearTimeout(kaUi.timer); kaUi.timer = null; if (kaUi.url) { URL.revokeObjectURL(kaUi.url); kaUi.url = null; } }
+  async function pollKa() {
+    if ($id('ka-sheet').style.display !== 'flex') {            // Sheet geschlossen (z. B. Zurück) → Anmeldung abbrechen
+      stopKaPolling(); api('/api/ll/ka/cancel', { method: 'POST' }); loadKaBanner(); return;
+    }
+    const st = await api('/api/ll/ka');
+    if (st.connection?.status === 'connected') {
+      stopKaPolling(); sheets.close('ka-sheet'); toast('✅ Kleinanzeigen verbunden'); loadKaBanner(); return;
+    }
+    if (st.login?.status === 'error' || st.login?.status === 'none') {
+      stopKaPolling(); showKaForm(); setErr('ka-error', st.login.error || st.connection?.last_error || 'Anmeldung abgebrochen'); return;
+    }
+    if (st.login?.viewport) { kaUi.vw = st.login.viewport.width; kaUi.vh = st.login.viewport.height; }
+    try {
+      const r = await fetch('/api/ll/ka/screen', { cache: 'no-store' });
+      if (r.status === 200) {
+        const url = URL.createObjectURL(await r.blob());
+        $id('ka-screen').src = url;
+        if (kaUi.url) URL.revokeObjectURL(kaUi.url);
+        kaUi.url = url;
+      }
+    } catch (_) {}
+    kaUi.timer = setTimeout(pollKa, 900);
+  }
+  function showKaForm() { $id('ka-step-form').hidden = false; $id('ka-step-live').hidden = true; }
+  async function kaInput(ev) {
+    const r = await api('/api/ll/ka/input', { method: 'POST', body: ev });
+    if (r.error) toast('❌ ' + r.error);
+  }
+  function bindKa() {
+    $id('ka-banner').addEventListener('click', async e => {
+      const b = e.target.closest('[data-ka]');
+      if (!b) return;
+      if (b.dataset.ka === 'connect') { showKaForm(); clr('ka-error'); $id('ka-password').value = ''; sheets.open('ka-sheet'); }
+      if (b.dataset.ka === 'diag') { $id('ka-diag-out').value = ''; sheets.open('ka-diag-sheet'); }
+      if (b.dataset.ka === 'off') {
+        if (!confirm('Verbindung zu Kleinanzeigen trennen? Gespeichertes Passwort und Sitzung werden gelöscht. Deine Interessenten bleiben.')) return;
+        await api('/api/ll/ka', { method: 'DELETE' }); loadKaBanner();
+      }
+    });
+    $id('ka-start').addEventListener('click', async () => {
+      clr('ka-error');
+      const r = await api('/api/ll/ka/login', { method: 'POST', body: {
+        email: $id('ka-email').value.trim(), password: $id('ka-password').value, remember: $id('ka-remember').checked } });
+      if (r.error) return setErr('ka-error', r.error);
+      $id('ka-password').value = '';
+      $id('ka-step-form').hidden = true; $id('ka-step-live').hidden = false;
+      stopKaPolling(); pollKa();
+    });
+    // Klick ins Bild → Koordinaten der Seite
+    $id('ka-screen').addEventListener('click', e => {
+      const r = e.currentTarget.getBoundingClientRect();
+      kaInput({ type: 'click', x: Math.round((e.clientX - r.left) / r.width * kaUi.vw), y: Math.round((e.clientY - r.top) / r.height * kaUi.vh) });
+    });
+    $id('ka-type-send').addEventListener('click', () => { const t = $id('ka-type').value; if (t) { kaInput({ type: 'type', text: t }); $id('ka-type').value = ''; } });
+    $id('ka-type').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $id('ka-type-send').click(); } });
+    $id('ka-step-live').addEventListener('click', e => {
+      const k = e.target.closest('[data-ka-key]'); if (k) kaInput({ type: 'key', key: k.dataset.kaKey });
+      const s = e.target.closest('[data-ka-scroll]'); if (s) kaInput({ type: 'scroll', dy: Number(s.dataset.kaScroll) });
+    });
+    $id('ka-cancel').addEventListener('click', () => sheets.close('ka-sheet'));
+    $id('ka-diag-run').addEventListener('click', async () => {
+      const btn = $id('ka-diag-run'); btn.disabled = true; btn.textContent = 'Läuft … (bis zu einer Minute)';
+      const r = await api('/api/ll/ka/diagnose', { method: 'POST' });
+      btn.disabled = false; btn.textContent = 'Diagnose starten';
+      if (r.error) { $id('ka-diag-out').value = r.error; return; }
+      $id('ka-diag-out').value = JSON.stringify(r.diagnose, null, 2);
+      if (r.diagnose.loggedOut) toast('⚠️ Die Sitzung ist abgelaufen – bitte neu anmelden');
+      loadKaBanner();
+    });
+    $id('ka-diag-copy').addEventListener('click', () => {
+      const t = $id('ka-diag-out').value; if (t) navigator.clipboard?.writeText(t).then(() => toast('📋 Diagnose kopiert'));
+    });
+  }
+
   // ── Start ─────────────────────────────────────────────────
-  bindInbox(); bindContact(); bindStages(); bindAds();
+  bindInbox(); bindContact(); bindStages(); bindAds(); bindKa();
   $id('ll-add-save').addEventListener('click', saveAdd);
   nav.register({ el: $id('ll-contact'), isOpen: () => $id('ll-contact').style.display === 'flex', close: closeContact });
   let lastDesktop = isDesktop();

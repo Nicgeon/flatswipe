@@ -1629,3 +1629,17 @@ body[data-mode="landlord"] .swipe-counter { display:none !important; }
   .ll-toolbar #ll-stages-btn { grid-column:1 / 2; justify-content:center; }
   .ll-toolbar #ll-add-btn, .ll-toolbar #ll-ad-add-btn { grid-column:2 / -1; justify-content:center; margin-top:0; }
 }
+
+/* Kleinanzeigen verbinden */
+.ka-banner { display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;margin-bottom:14px;border-radius:14px;border:1px solid var(--border);background:var(--bg2);font-size:.88rem; }
+.ka-banner[hidden] { display:none; }
+.ka-banner > span:first-child { display:inline-flex;align-items:center;gap:8px; }
+.ka-banner[data-status="connected"] > span:first-child { color:var(--like); }
+.ka-banner[data-status="needs_login"], .ka-banner[data-status="error"] { border-color:rgba(240,80,96,.4); }
+.ka-banner-actions { display:flex;gap:6px; }
+.ka-card { max-width:1060px; }
+.ka-screen-wrap { border:1px solid var(--border);border-radius:12px;overflow:hidden;background:#fff; }
+#ka-screen { display:block;width:100%;height:auto;cursor:pointer; }
+.ka-controls { display:flex;flex-wrap:wrap;gap:6px;align-items:center; }
+.ka-controls input { flex:1 1 180px;min-width:0;background:var(--bg2);border:1px solid var(--border-input);border-radius:10px;color:var(--text);font:inherit;padding:8px 10px; }
+#ka-diag-out { width:100%;box-sizing:border-box;font-family:ui-monospace,monospace;font-size:.75rem;background:var(--bg2);border:1px solid var(--border-input);border-radius:10px;color:var(--text);padding:10px; }

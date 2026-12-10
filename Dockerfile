@@ -10,6 +10,11 @@ LABEL org.opencontainers.image.source="https://github.com/Nicgeon/flatswipe" \
 # the unprivileged "node" user for the actual server process.
 RUN apk add --no-cache su-exec
 
+# Chromium für den Kleinanzeigen-Chat-Anschluss (Vermieter-Bereich, server/ka-browser.js):
+# Die Anmeldung läuft in einem echten Browser. Schriften, damit die Seiten lesbar dargestellt werden.
+RUN apk add --no-cache chromium nss freetype harfbuzz ca-certificates ttf-freefont
+ENV CHROMIUM_PATH=/usr/bin/chromium
+
 WORKDIR /app
 
 # Install exactly the versions pinned in package-lock.json (no dev deps).

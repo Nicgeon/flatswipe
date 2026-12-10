@@ -47,7 +47,8 @@ function seedPlan(imgPort) {
   })) };
 }
 
-async function startServer({ plan = {}, seed = false } = {}) {
+async function startServer({ plan = {}, seed = false, fakeKa = false } = {}) {
+  const ka = fakeKa ? await require('./fake-ka').start() : null;
   const port = await freePort();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flatswipe-test-'));
   if (seed) plan = { ...plan, ...seedPlan(await startImageServer()) };
@@ -56,7 +57,7 @@ async function startServer({ plan = {}, seed = false } = {}) {
   const proc = spawn(process.execPath, ['-r', path.join(__dirname, 'fake-poll.js'), path.join(ROOT, 'server', 'index.js')], {
     cwd: ROOT,
     env: { ...process.env, PORT: String(port), DB_PATH: path.join(dir, 'test.db'), SESSION_SECRET: 'test-secret-for-the-test-suite-only',
-           FAKE_POLL: planFile, BASE_URL: '' },
+           FAKE_POLL: planFile, BASE_URL: '', ...(ka ? { KA_BASE_URL: ka.base } : {}) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -85,7 +86,8 @@ async function startServer({ plan = {}, seed = false } = {}) {
     base,
     dbPath: path.join(dir, 'test.db'),
     log: () => log,
-    stop: () => new Promise(res => { proc.once('exit', () => { fs.rmSync(dir, { recursive: true, force: true }); res(); }); proc.kill(); }),
+    kaBase: ka && ka.base,
+    stop: () => new Promise(res => { proc.once('exit', async () => { fs.rmSync(dir, { recursive: true, force: true }); if (ka) await ka.stop(); res(); }); proc.kill(); }),
   };
 }
 

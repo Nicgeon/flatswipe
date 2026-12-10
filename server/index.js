@@ -862,7 +862,7 @@ app.post('/api/auth/reset-password', authLimiter, async (req, res) => {
 let ll = null;
 Landlord.routes(app, { get stagesOf() { return ll.stagesOf; }, get adFor() { return ll.adFor; }, get importMessage() { return ll.importMessage; },
   get contactSummary() { return ll.contactSummary; }, get parse() { return ll.parse; } },
-  { dbAll, dbGet, dbRun, saveDb: (...a) => saveDb(...a), requireAuth });
+  { dbAll, dbGet, dbRun, saveDb: (...a) => saveDb(...a), requireAuth, dataDir: path.dirname(path.resolve(dbPath)) });
 
 app.put('/api/user/landlord', requireAuth, (req, res) => {
   const enabled = req.body?.enabled === true;
