@@ -10,9 +10,10 @@ LABEL org.opencontainers.image.source="https://github.com/Nicgeon/flatswipe" \
 # the unprivileged "node" user for the actual server process.
 RUN apk add --no-cache su-exec
 
-# Chromium für den Kleinanzeigen-Chat-Anschluss (Vermieter-Bereich, server/ka-browser.js):
-# Die Anmeldung läuft in einem echten Browser. Schriften, damit die Seiten lesbar dargestellt werden.
-RUN apk add --no-cache chromium nss freetype harfbuzz ca-certificates ttf-freefont
+# Chromium für den Kleinanzeigen-Chat-Anschluss (Vermieter-Bereich, server/ka-browser.js) – nur in der
+# Vermieter-Variante (WITH_BROWSER=true, Image-Tags mit "-vermieter"): macht das Image ~1,3 GB größer.
+ARG WITH_BROWSER=false
+RUN if [ "$WITH_BROWSER" = "true" ]; then apk add --no-cache chromium nss freetype harfbuzz ca-certificates ttf-freefont; fi
 ENV CHROMIUM_PATH=/usr/bin/chromium
 
 WORKDIR /app

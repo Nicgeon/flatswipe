@@ -39,7 +39,7 @@ const running = new Set();      // offene Browser (für die Obergrenze)
 async function launch() {
   if (running.size >= MAX_BROWSERS) throw new Error('Gerade sind schon zu viele Anmeldungen offen – bitte gleich nochmal versuchen');
   const executablePath = chromiumPath();
-  if (!executablePath && !process.env.PLAYWRIGHT_BROWSERS_PATH) throw new Error('Kein Chromium gefunden (CHROMIUM_PATH setzen)');
+  if (!executablePath && !process.env.PLAYWRIGHT_BROWSERS_PATH) throw new Error('Dieses Flatswipe-Image hat keinen Browser – für den Kleinanzeigen-Chat die Vermieter-Variante (Tag mit -vermieter) verwenden');
   const browser = await chromium().launch({ executablePath, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
   running.add(browser);
   browser.on('disconnected', () => running.delete(browser));

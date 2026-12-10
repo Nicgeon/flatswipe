@@ -70,6 +70,8 @@ That's it, Flatswipe now lives at <http://localhost:3000>. The first account you
 becomes admin – so be quick 😉 More admins: see [Admin CLI](#admin-cli).
 Images are built for `linux/amd64` and `linux/arm64` (hello, Raspberry Pi 👋): `:latest` is the newest
 release, `:beta` the newest pre-release (for the brave 🧪), `:vX.Y.Z` a fixed version.
+Renting something out and want Flatswipe to sort your Kleinanzeigen messages? Use the same tags with
+`-vermieter` (e.g. `:latest-vermieter`) – they include a browser for the Kleinanzeigen login (~1.3 GB bigger).
 
 No Docker? Node.js 22, then `npm ci && npm start`.
 

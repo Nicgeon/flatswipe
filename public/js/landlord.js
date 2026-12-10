@@ -364,6 +364,11 @@
     const c = d.connection;
     el.hidden = false;
     el.dataset.status = c.status;
+    if (!d.browser && c.status !== 'connected') {
+      el.innerHTML = `<span>${icon('alert', 'sm')}Für den Kleinanzeigen-Chat braucht Flatswipe einen Browser – dieses Image hat keinen.
+        Nimm die Vermieter-Variante (<code>ghcr.io/nicgeon/flatswipe:latest-vermieter</code>) oder baue mit <code>WITH_BROWSER=true</code>.</span>`;
+      hydrateIcons(el); return;
+    }
     el.innerHTML = c.status === 'connected'
       ? `<span>${icon('check', 'sm')}Kleinanzeigen verbunden${c.account ? ` als <b>${esc(c.account)}</b>` : ''}</span>
          <span class="ka-banner-actions"><button type="button" class="btn-ghost compact" data-ka="diag">Diagnose</button>

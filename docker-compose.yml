@@ -1,6 +1,10 @@
 services:
   flatswipe:
-    build: .
+    build:
+      context: .
+      args:
+        # Chromium für den Kleinanzeigen-Chat im Vermieter-Bereich (~1,3 GB mehr). "false" = schlankes Image nur zum Suchen.
+        WITH_BROWSER: "true"
     container_name: flatswipe
     ports:
       - "3000:3000"
