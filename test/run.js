@@ -27,13 +27,14 @@ const searchPlan = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', '
 // [file, server setup, extra args]
 const TESTS = [
   ['unit/dedupe.test.js'], ['unit/template.test.js'], ['unit/introduction.test.js'],
-  ['unit/formatting.test.js'], ['unit/documents.test.js'], ['unit/categories.test.js'], ['unit/kleinanzeigen.test.js'], ['unit/kleinanzeigen-scrape.test.js'],
+  ['unit/formatting.test.js'], ['unit/documents.test.js'], ['unit/categories.test.js'], ['unit/kleinanzeigen.test.js'], ['unit/kleinanzeigen-scrape.test.js'], ['unit/landlord-templates.test.js'],
   ['api/core.test.js', { seed: true }],
   ['api/admin-cli.test.js', { seed: true }],
   ['api/limits.test.js', {}],
   ['api/categories.test.js', { plan: catPlan }],
   ['api/searches.test.js', { plan: searchPlan }],
   ['api/landlord.test.js', {}],
+  ['api/landlord-templates.test.js', {}],
   ['api/ka-connect.test.js', { fakeKa: true }],
   ['api/duplicates.test.js', { plan: dupPlan }],
 ];
@@ -42,7 +43,7 @@ if (withUi) for (const size of [['390', '844'], ['1440', '900']]) TESTS.push(
   ['ui/rate-in-detail.test.js', { seed: true }, size],
   ['ui/duplicates.test.js', { plan: dupPlan }, size],
 );
-if (withUi) TESTS.push(['ui/tabs.test.js', { seed: true }], ['ui/shared-link.test.js', { seed: true }], ['ui/search-sheets.test.js', { seed: true }], ['ui/detail-actions.test.js', { seed: true }], ['ui/categories.test.js', { plan: catPlan }], ['ui/landlord-mode.test.js', {}], ['ui/landlord-inbox.test.js', {}], ['ui/ka-connect.test.js', { fakeKa: true }]);
+if (withUi) TESTS.push(['ui/tabs.test.js', { seed: true }], ['ui/shared-link.test.js', { seed: true }], ['ui/search-sheets.test.js', { seed: true }], ['ui/detail-actions.test.js', { seed: true }], ['ui/categories.test.js', { plan: catPlan }], ['ui/landlord-mode.test.js', {}], ['ui/landlord-inbox.test.js', {}], ['ui/landlord-templates.test.js', {}], ['ui/ka-connect.test.js', { fakeKa: true }]);
 
 const FAILED = /^\s*✗|^\s*FAIL\b|\b[1-9]\d* (?:FAILS|failed)\b|fails: [1-9]|errors?: \[\s*"|^ERR\b|Error:/m;
 

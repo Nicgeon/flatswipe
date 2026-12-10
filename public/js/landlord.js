@@ -128,10 +128,10 @@
   }
 
   // ── Interessent: Detail ───────────────────────────────────
-  const detail = { id: null, data: null, saveT: null };
+  const detail = { id: null, data: null, saveT: null, templateId: null };
 
   async function openContact(id) {
-    const d = await api(`/api/ll/contacts/${id}`);
+    const [d] = await Promise.all([api(`/api/ll/contacts/${id}`), tpl.list.length ? null : fetchTemplates()]);
     if (d.error) return toast('❌ ' + d.error);
     detail.id = id; detail.data = d;
     const c = ll.contacts.find(x => x.id === id); if (c) c.unread = 0;
@@ -139,7 +139,7 @@
     $id('ll-contact').style.display = 'flex';
     renderInbox();
   }
-  function closeContact() { $id('ll-contact').style.display = 'none'; detail.id = null; detail.data = null; }
+  function closeContact() { $id('ll-contact').style.display = 'none'; detail.id = null; detail.data = null; detail.templateId = null; $id('ll-c-reply').value = ''; }
 
   function renderContact() {
     const { contact: c, ad, messages, suggestions } = detail.data;
@@ -151,7 +151,7 @@
     $id('ll-c-thread').innerHTML = messages.length ? messages.map(m => `
       <div class="ll-msg ${m.direction}">
         <div class="ll-msg-body">${esc(m.body)}</div>
-        <div class="ll-msg-meta">${m.direction === 'out' ? 'Du' : esc(c.name || 'Interessent')} · ${esc(ago(m.sent_at))}${m.status === 'manual' ? ' · selbst verschickt' : ''}</div>
+        <div class="ll-msg-meta">${m.direction === 'out' ? 'Du' : esc(c.name || 'Interessent')} · ${esc(ago(m.sent_at))}${m.status === 'manual' ? ' · selbst verschickt' : m.status === 'queued' ? ' · <span class="ll-queued">wartet auf Versand</span>' : ''}</div>
       </div>`).join('') : '<p class="ll-col-empty">Noch keine Nachrichten.</p>';
     $id('ll-c-thread').scrollTop = 1e9;
     $id('ll-c-suggest').innerHTML = suggestions.length ? `<div class="section-label">Erkannt in den Nachrichten</div>` + suggestions.map((s, i) => `
@@ -164,6 +164,7 @@
       `<label class="ll-doc"><input type="checkbox" data-doc="${k}"${docs[k] ? ' checked' : ''}> ${esc(label)}</label>`).join('')}</div>`;
     $id('ll-c-labels').innerHTML = c.labels.map(l => `<span class="ll-label">${esc(l)}<button type="button" data-unlabel="${esc(l)}" aria-label="Label ${esc(l)} entfernen">×</button></span>`).join('');
     $id('ll-c-notes').value = c.notes || '';
+    $id('ll-c-tpl').innerHTML = `<option value="">Vorlage einfügen …</option>` + tpl.list.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
     hydrateIcons($id('ll-contact'));
   }
 
@@ -224,6 +225,21 @@
       await patchContact({ labels: [...detail.data.contact.labels, v] });
       renderContact();
     });
+    // Vorlage einfügen: ausgefüllt vom Server; die Ziel-Stufe greift beim "Als gesendet festhalten"
+    $id('ll-c-tpl').addEventListener('change', async e => {
+      const id = Number(e.target.value);
+      e.target.value = '';
+      if (!id) return;
+      const ta = $id('ll-c-reply');
+      if (ta.value.trim() && !confirm('Den bisherigen Text durch die Vorlage ersetzen?')) return;
+      const r = await api(`/api/ll/contacts/${detail.id}/render`, { method: 'POST', body: { template_id: id } });
+      if (r.error) return toast('❌ ' + r.error);
+      ta.value = r.text; detail.templateId = id; ta.focus();
+      if (r.unknown.length) toast(`⚠️ Unbekannte Platzhalter: ${r.unknown.join(', ')}`);
+      else if (/\{termine\}/.test(tpl.list.find(t => t.id === id)?.body || '') && !detail.data.ad?.viewing_slots?.trim())
+        toast('⚠️ Für diese Anzeige sind keine Besichtigungstermine eingetragen');
+    });
+    $id('ll-c-reply').addEventListener('input', e => { if (!e.target.value.trim()) detail.templateId = null; });
     $id('ll-c-copy').addEventListener('click', () => {
       const t = $id('ll-c-reply').value.trim();
       if (t) navigator.clipboard?.writeText(t).then(() => toast('📋 Kopiert – jetzt in Kleinanzeigen einfügen'));
@@ -231,9 +247,9 @@
     $id('ll-c-sent').addEventListener('click', async () => {
       const body = $id('ll-c-reply').value.trim();
       if (!body) return;
-      const r = await api(`/api/ll/contacts/${detail.id}/messages`, { method: 'POST', body: { body } });
+      const r = await api(`/api/ll/contacts/${detail.id}/messages`, { method: 'POST', body: { body, template_id: detail.templateId } });
       if (r.error) return toast('❌ ' + r.error);
-      $id('ll-c-reply').value = '';
+      $id('ll-c-reply').value = ''; detail.templateId = null;
       await openContact(detail.id);
       loadInbox();
     });
@@ -321,6 +337,7 @@
         <div class="ll-ad ${a.status}" data-ad="${a.id}">
           <div class="ll-ad-main"><b>${esc(a.title || 'Anzeige')}</b>
             <span>${a.ad_ref ? `Nr. ${esc(a.ad_ref)} · ` : ''}${a.contacts} Interessent${a.contacts === 1 ? '' : 'en'} · ${per(a.id, 'open')} offen · ${per(a.id, 'won')} Zusage</span></div>
+          <button type="button" class="btn-ghost compact" data-ad-slots>Termine${slotCount(a) ? ` (${slotCount(a)})` : ''}</button>
           <select data-ad-status aria-label="Status">${Object.entries(STATUS).map(([k, l]) => `<option value="${k}"${a.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
           <input type="text" data-ad-folder value="${esc(a.folder || '')}" placeholder="Ordner" maxlength="40" aria-label="Ordner">
           ${a.ad_ref ? `<a class="icon-btn" href="https://www.kleinanzeigen.de/s-anzeige/${encodeURIComponent(a.ad_ref)}" target="_blank" rel="noopener" aria-label="Bei Kleinanzeigen öffnen">${icon('external', 'sm')}</a>` : ''}
@@ -329,6 +346,8 @@
          <p class="empty-sub">Anzeigen kommen mit den Nachrichten automatisch dazu. Du kannst sie auch selbst eintragen.</p></div>`);
     hydrateIcons($id('ll-ads-body'));
   }
+  const slotCount = a => String(a.viewing_slots || '').split('\n').filter(l => l.trim()).length;
+  let slotsAd = null;
   function bindAds() {
     const body = $id('ll-ads-body');
     body.addEventListener('change', async e => {
@@ -339,18 +358,140 @@
       const r = await api(`/api/ll/ads/${row.dataset.ad}`, { method: 'PATCH', body: patch });
       if (r.error) toast('❌ ' + r.error); else loadAds();
     });
-    body.addEventListener('click', e => { if (e.target.closest('#ll-ad-add-btn')) { $id('ll-ad-title').value = ''; $id('ll-ad-ref').value = ''; clr('ll-ad-error'); sheets.open('ll-ad-sheet'); } });
+    body.addEventListener('click', e => {
+      const sl = e.target.closest('[data-ad-slots]');
+      if (sl) {
+        slotsAd = adById(Number(sl.closest('[data-ad]').dataset.ad));
+        $id('ll-slots-ad').textContent = slotsAd.title || 'Anzeige';
+        $id('ll-slots-text').value = slotsAd.viewing_slots || '';
+        return sheets.open('ll-slots-sheet');
+      }
+      if (e.target.closest('#ll-ad-add-btn')) { $id('ll-ad-title').value = ''; $id('ll-ad-ref').value = ''; clr('ll-ad-error'); sheets.open('ll-ad-sheet'); } });
     $id('ll-ad-save').addEventListener('click', async () => {
       const r = await api('/api/ll/ads', { method: 'POST', body: { title: $id('ll-ad-title').value, ad_ref: $id('ll-ad-ref').value } });
       if (r.error) return setErr('ll-ad-error', r.error);
       sheets.close('ll-ad-sheet'); loadAds();
     });
+    $id('ll-slots-save').addEventListener('click', async () => {
+      const r = await api(`/api/ll/ads/${slotsAd.id}`, { method: 'PATCH', body: { viewing_slots: $id('ll-slots-text').value } });
+      if (r.error) return toast('❌ ' + r.error);
+      sheets.close('ll-slots-sheet'); loadAds();
+    });
   }
 
-  function loadTemplates() {
-    $id('ll-templates-body').innerHTML = `<div class="empty-state"><div class="empty-icon i" data-icon="file"></div>
-      <p>Vorlagen kommen als Nächstes.</p><p class="empty-sub">Antworten mit Platzhaltern wie {name} und {anzeige} – auf Wunsch automatisch bei der ersten Nachricht.</p></div>`;
+  // ── Vorlagen ──────────────────────────────────────────────
+  const tpl = { list: [], placeholders: {}, signature: '', edit: null, previewT: null };
+
+  async function fetchTemplates() {
+    const d = await api('/api/ll/templates');
+    if (d.error) return d;
+    Object.assign(tpl, { list: d.templates, placeholders: d.placeholders, signature: d.signature || '' });
+    return d;
+  }
+  async function loadTemplates() {
+    const [d, o] = await Promise.all([fetchTemplates(), api('/api/ll/overview')]);
+    if (d.error || o.error) { $id('ll-templates-body').innerHTML = `<p class="form-error">${esc(d.error || o.error)}</p>`; return; }
+    Object.assign(ll, { stages: o.stages, ads: o.ads, contacts: o.contacts });
+    renderTemplates();
+  }
+  function renderTemplates() {
+    const scope = t => !t.ad_ids.length ? 'alle Anzeigen' : t.ad_ids.length === 1 ? (adById(t.ad_ids[0])?.title || '1 Anzeige') : `${t.ad_ids.length} Anzeigen`;
+    $id('ll-templates-body').innerHTML = `
+      <div class="section-label">Unterschrift <small>– für {unterschrift}</small></div>
+      <textarea id="ll-signature" class="ll-signature" rows="2" maxlength="500" placeholder="z. B. Maria Beispiel&#10;Tel. 0151 …">${esc(tpl.signature)}</textarea>
+      <div class="ll-tpl-head"><div class="section-label">Vorlagen</div>
+        <button type="button" class="btn-primary btn-compact" id="ll-tpl-add">${icon('plus', 'sm')}Vorlage</button></div>
+      <div class="ll-tpls">${tpl.list.map(t => `
+        <button type="button" class="ll-tpl" data-tpl="${t.id}">
+          <b>${esc(t.name)}</b>
+          <span class="ll-tpl-badges">
+            ${t.stage_id && stageById(t.stage_id) ? `<span class="ll-badge">→ ${esc(stageById(t.stage_id).name)}</span>` : ''}
+            ${t.auto_first ? `<span class="ll-badge auto">automatisch · ${esc(scope(t))}</span>` : ''}
+          </span>
+          <span class="ll-tpl-text">${esc(t.body)}</span>
+        </button>`).join('') || '<p class="ll-col-empty">Noch keine Vorlagen.</p>'}</div>
+      <p class="notify-sub">Automatische Antworten werden vorbereitet, sobald eine neue Anfrage eingeht, und vom Kleinanzeigen-Anschluss verschickt.
+        Pro Anfrage geht höchstens eine automatische Antwort raus – die erste passende Vorlage in dieser Liste.</p>`;
     hydrateIcons($id('ll-templates-body'));
+  }
+
+  function openTemplate(t) {
+    tpl.edit = t || null;
+    $id('ll-tpl-title').textContent = t ? 'Vorlage bearbeiten' : 'Neue Vorlage';
+    $id('ll-tpl-name').value = t?.name || '';
+    $id('ll-tpl-body').value = t?.body || 'Hallo {name},\n\n\n\nViele Grüße\n{unterschrift}';
+    $id('ll-tpl-chips').innerHTML = Object.entries(tpl.placeholders).map(([k, label]) =>
+      `<button type="button" class="ll-chip" data-ph="${k}" title="${esc(label)}">{${k}}</button>`).join('');
+    $id('ll-tpl-stage').innerHTML = `<option value="">nicht verschieben</option>` +
+      ll.stages.map(s => `<option value="${s.id}"${t?.stage_id === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
+    $id('ll-tpl-auto').checked = !!t?.auto_first;
+    const some = !!t?.ad_ids?.length;
+    document.querySelector(`input[name="ll-tpl-scope"][value="${some ? 'some' : 'all'}"]`).checked = true;
+    $id('ll-tpl-ads').innerHTML = ll.ads.length ? ll.ads.map(a => `<label class="ll-check"><input type="checkbox" value="${a.id}"${t?.ad_ids?.includes(a.id) ? ' checked' : ''}> ${esc(a.title || a.ad_ref || 'Anzeige')}</label>`).join('')
+      : '<small class="notify-sub">Noch keine Anzeigen.</small>';
+    $id('ll-tpl-delete').style.display = t ? '' : 'none';
+    clr('ll-tpl-error'); clr('ll-tpl-warn');
+    syncTplScope(); previewTemplate();
+    sheets.open('ll-tpl-sheet');
+  }
+  function syncTplScope() {
+    $id('ll-tpl-scope').hidden = !$id('ll-tpl-auto').checked;
+    $id('ll-tpl-ads').hidden = !document.querySelector('input[name="ll-tpl-scope"][value="some"]').checked;
+  }
+  function tplAdIds() {
+    if (!document.querySelector('input[name="ll-tpl-scope"][value="some"]').checked) return [];
+    return [...$id('ll-tpl-ads').querySelectorAll('input:checked')].map(i => Number(i.value));
+  }
+  function previewTemplate() {
+    clearTimeout(tpl.previewT);
+    tpl.previewT = setTimeout(async () => {
+      const ids = tplAdIds();
+      const r = await api('/api/ll/templates/preview', { method: 'POST', body: { body: $id('ll-tpl-body').value, ad_id: ids[0] || null } });
+      if (r.error) return;
+      $id('ll-tpl-preview').textContent = r.text;
+      if (r.unknown.length) setErr('ll-tpl-warn', `Unbekannte Platzhalter: ${r.unknown.join(', ')}`); else clr('ll-tpl-warn');
+    }, 250);
+  }
+  function bindTemplates() {
+    $id('ll-templates-body').addEventListener('click', e => {
+      if (e.target.closest('#ll-tpl-add')) return openTemplate(null);
+      const b = e.target.closest('[data-tpl]');
+      if (b) openTemplate(tpl.list.find(t => t.id === Number(b.dataset.tpl)));
+    });
+    $id('ll-templates-body').addEventListener('change', async e => {
+      if (e.target.id !== 'll-signature') return;
+      const r = await api('/api/ll/settings', { method: 'PATCH', body: { signature: e.target.value } });
+      if (r.error) return toast('❌ ' + r.error);
+      tpl.signature = r.settings.signature; toast('✓ Unterschrift gespeichert');
+    });
+    $id('ll-tpl-chips').addEventListener('click', e => {
+      const c = e.target.closest('[data-ph]');
+      if (!c) return;
+      const ta = $id('ll-tpl-body'), ins = `{${c.dataset.ph}}`, a = ta.selectionStart ?? ta.value.length, z = ta.selectionEnd ?? a;
+      ta.value = ta.value.slice(0, a) + ins + ta.value.slice(z);
+      ta.focus(); ta.setSelectionRange(a + ins.length, a + ins.length);
+      previewTemplate();
+    });
+    $id('ll-tpl-body').addEventListener('input', previewTemplate);
+    $id('ll-tpl-sheet').addEventListener('change', e => {
+      if (e.target.matches('#ll-tpl-auto, input[name="ll-tpl-scope"], #ll-tpl-ads input')) { syncTplScope(); previewTemplate(); }
+    });
+    $id('ll-tpl-save').addEventListener('click', async () => {
+      const ad_ids = tplAdIds();
+      if ($id('ll-tpl-auto').checked && document.querySelector('input[name="ll-tpl-scope"][value="some"]').checked && !ad_ids.length)
+        return setErr('ll-tpl-error', 'Bitte mindestens eine Anzeige auswählen');
+      const body = { name: $id('ll-tpl-name').value, body: $id('ll-tpl-body').value,
+        stage_id: $id('ll-tpl-stage').value ? Number($id('ll-tpl-stage').value) : null, auto_first: $id('ll-tpl-auto').checked, ad_ids };
+      const r = tpl.edit ? await api(`/api/ll/templates/${tpl.edit.id}`, { method: 'PATCH', body }) : await api('/api/ll/templates', { method: 'POST', body });
+      if (r.error) return setErr('ll-tpl-error', r.error);
+      tpl.list = r.templates; sheets.close('ll-tpl-sheet'); renderTemplates();
+    });
+    $id('ll-tpl-delete').addEventListener('click', async () => {
+      if (!tpl.edit || !confirm(`Vorlage „${tpl.edit.name}“ löschen?`)) return;
+      const r = await api(`/api/ll/templates/${tpl.edit.id}`, { method: 'DELETE' });
+      if (r.error) return setErr('ll-tpl-error', r.error);
+      tpl.list = r.templates; sheets.close('ll-tpl-sheet'); renderTemplates();
+    });
   }
 
   // ── Kleinanzeigen verbinden ───────────────────────────────
@@ -455,7 +596,7 @@
   }
 
   // ── Start ─────────────────────────────────────────────────
-  bindInbox(); bindContact(); bindStages(); bindAds(); bindKa();
+  bindInbox(); bindContact(); bindStages(); bindAds(); bindTemplates(); bindKa();
   $id('ll-add-save').addEventListener('click', saveAdd);
   nav.register({ el: $id('ll-contact'), isOpen: () => $id('ll-contact').style.display === 'flex', close: closeContact });
   let lastDesktop = isDesktop();

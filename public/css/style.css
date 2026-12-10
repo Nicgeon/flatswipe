@@ -1630,6 +1630,31 @@ body[data-mode="landlord"] .swipe-counter { display:none !important; }
   .ll-toolbar #ll-add-btn, .ll-toolbar #ll-ad-add-btn { grid-column:2 / -1; justify-content:center; margin-top:0; }
 }
 
+/* Vorlagen */
+.ll-signature, #ll-tpl-body, #ll-slots-text { width:100%;box-sizing:border-box;background:var(--bg2);border:1px solid var(--border-input);border-radius:10px;color:var(--text);font:inherit;font-size:.9rem;padding:9px 11px;resize:vertical; }
+.ll-tpl-head { display:flex;align-items:center;justify-content:space-between;gap:10px;margin:18px 0 8px; }
+.ll-tpl-head .section-label { margin:0; }
+.ll-tpls { display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;margin-bottom:12px; }
+.ll-tpl { display:flex;flex-direction:column;gap:6px;text-align:left;padding:12px 14px;border-radius:14px;background:var(--bg2);border:1px solid var(--border);color:var(--text);font:inherit;cursor:pointer; }
+.ll-tpl:hover { border-color:var(--accent); }
+.ll-tpl-badges { display:flex;flex-wrap:wrap;gap:4px; }
+.ll-tpl-badges:empty { display:none; }
+.ll-badge { font-size:var(--fs-tiny);padding:2px 8px;border-radius:12px;background:var(--bg3);color:var(--text2); }
+.ll-badge.auto { background:var(--accent-soft);color:var(--accent-text); }
+.ll-tpl-text { font-size:var(--fs-small);color:var(--text2);white-space:pre-line;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden; }
+.ll-chips { display:flex;flex-wrap:wrap;gap:6px;margin-top:6px; }
+.ll-chip { font:inherit;font-size:.78rem;padding:4px 9px;border-radius:12px;border:1px solid var(--border-input);background:var(--bg3);color:var(--text);cursor:pointer; }
+.ll-check { display:flex;align-items:center;gap:8px;font-size:.9rem;margin:8px 0; }
+.ll-tpl-scope { padding-left:24px; }
+.ll-tpl-scope[hidden], .ll-tpl-ads[hidden] { display:none; }
+.ll-tpl-ads { padding-left:24px;max-height:160px;overflow:auto; }
+.ll-tpl-ads .ll-check { margin:4px 0; }
+.ll-tpl-preview { white-space:pre-wrap;font:inherit;font-size:.86rem;background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin:0;max-height:220px;overflow:auto; }
+.ll-sheet-actions { display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px; }
+.ll-sheet-actions .btn-primary { flex:1; }
+#ll-c-tpl { align-self:flex-start;background:var(--bg2);border:1px solid var(--border-input);border-radius:10px;color:var(--text);font:inherit;font-size:.84rem;padding:6px 9px; }
+.ll-queued { color:var(--accent-text); }
+
 /* Kleinanzeigen verbinden */
 .ka-banner { display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;margin-bottom:14px;border-radius:14px;border:1px solid var(--border);background:var(--bg2);font-size:.88rem; }
 .ka-banner[hidden] { display:none; }

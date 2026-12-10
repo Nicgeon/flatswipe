@@ -14,6 +14,7 @@
 const { extract } = require('./ll-extract');
 const secretbox = require('./secretbox');
 const ka = require('./ka-browser');
+const Templates = require('./ll-templates');
 
 const DEFAULT_STAGES = [
   ['Neu', 'open'], ['Angeschrieben', 'open'], ['Besichtigung', 'open'], ['Unterlagen da', 'open'],
@@ -53,9 +54,53 @@ function init(db, { dbAll, dbGet, dbRun }) {
       status TEXT DEFAULT 'disconnected', last_error TEXT DEFAULT '', last_sync DATETIME, diagnose_json TEXT,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (user_id, kind)
     );
+    -- Antwort-Vorlagen: optional Ziel-Stufe, optional automatisch bei der ersten Nachricht (für alle oder bestimmte Anzeigen)
+    CREATE TABLE IF NOT EXISTS ll_templates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, name TEXT NOT NULL, body TEXT DEFAULT '',
+      stage_id INTEGER, auto_first INTEGER DEFAULT 0, ad_ids_json TEXT DEFAULT '[]', position INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    -- Einstellungen je Vermieter: Unterschrift, Aufbewahrung (Monate nach Ende der Anzeige, 0 = aus)
+    CREATE TABLE IF NOT EXISTS ll_settings (
+      user_id INTEGER PRIMARY KEY, signature TEXT DEFAULT '', retention_months INTEGER DEFAULT 6, templates_seeded INTEGER DEFAULT 0
+    );
     CREATE INDEX IF NOT EXISTS idx_ll_contacts_user ON ll_contacts(user_id);
     CREATE INDEX IF NOT EXISTS idx_ll_messages_contact ON ll_messages(contact_id);
   `);
+
+  try { db.run("ALTER TABLE ll_ads ADD COLUMN viewing_slots TEXT DEFAULT ''"); } catch (_) {}   // freie Besichtigungstermine, je Zeile einer
+
+  function settingsOf(uid) {
+    let s = dbGet('SELECT * FROM ll_settings WHERE user_id=?', [uid]);
+    if (!s) { dbRun('INSERT INTO ll_settings (user_id) VALUES (?)', [uid]); s = dbGet('SELECT * FROM ll_settings WHERE user_id=?', [uid]); }
+    return s;
+  }
+  // Vorlagen (beim ersten Zugriff mit drei Startvorlagen)
+  function templatesOf(uid) {
+    const st = settingsOf(uid);
+    if (!st.templates_seeded) {
+      const stages = stagesOf(uid);
+      Templates.STARTER.forEach((t, i) => dbRun('INSERT INTO ll_templates (user_id,name,body,stage_id,position) VALUES (?,?,?,?,?)',
+        [uid, t.name, t.body, (stages.find(s => s.name === t.stage) || {}).id || null, i]));
+      dbRun('UPDATE ll_settings SET templates_seeded=1 WHERE user_id=?', [uid]);
+    }
+    return dbAll('SELECT * FROM ll_templates WHERE user_id=? ORDER BY position, id', [uid])
+      .map(t => ({ ...t, auto_first: !!t.auto_first, ad_ids: parse(t.ad_ids_json, []) }));
+  }
+  function renderFor(uid, body, contact) {
+    const ad = contact && contact.ad_id ? dbGet('SELECT * FROM ll_ads WHERE id=?', [contact.ad_id]) : null;
+    return Templates.render(body, { contact, ad, settings: settingsOf(uid) });
+  }
+  // Antwort festhalten (status: manual = selbst verschickt, queued = wartet auf den Anschluss); Vorlage → Ziel-Stufe
+  function addReply(uid, contact, body, { status = 'manual', template = null } = {}) {
+    dbRun('INSERT INTO ll_messages (contact_id,direction,body,status) VALUES (?,?,?,?)', [contact.id, 'out', body, status]);
+    // Ziel-Stufe der Vorlage: nur vorwärts (Zusage/Absage immer), damit z. B. "Erste Antwort" niemanden zurückstuft
+    let stage = template && template.stage_id && dbGet('SELECT id, position, kind FROM ll_stages WHERE id=? AND user_id=?', [template.stage_id, uid]);
+    const cur = contact.stage_id && dbGet('SELECT position, kind FROM ll_stages WHERE id=?', [contact.stage_id]);
+    if (stage && cur && stage.kind === 'open' && (cur.kind !== 'open' || cur.position >= stage.position)) stage = null;
+    dbRun(`UPDATE ll_contacts SET last_message_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP${stage ? ', stage_id=?' : ''} WHERE id=?`,
+      stage ? [stage.id, contact.id] : [contact.id]);
+  }
 
   // Stufen eines Vermieters (beim ersten Zugriff mit der Vorgabe angelegt)
   function stagesOf(uid) {
@@ -105,7 +150,18 @@ function init(db, { dbAll, dbGet, dbRun }) {
       [c.id, m.direction === 'out' ? 'out' : 'in', String(m.body || '').slice(0, 20000), sentAt, m.ext_id ? String(m.ext_id) : null]);
     dbRun(`UPDATE ll_contacts SET last_message_at = MAX(COALESCE(last_message_at, ''), ?), updated_at = CURRENT_TIMESTAMP,
            unread = unread + ? WHERE id = ?`, [sentAt, m.direction === 'out' ? 0 : 1, c.id]);
-    return { contactId: c.id, isNewContact, isNewMessage: true };
+    // Automatische erste Antwort: neue Unterhaltung aus einem Anschluss, erste Vorlage mit "automatisch", die für die Anzeige gilt.
+    // Sie wartet als "queued", bis der Anschluss sie verschickt.
+    let autoReply = null;
+    if (isNewContact && m.direction !== 'out' && channel !== 'manual') {
+      const t = templatesOf(uid).find(x => x.auto_first && (!x.ad_ids.length || x.ad_ids.includes(c.ad_id)));
+      if (t) {
+        const { text } = renderFor(uid, t.body, c);
+        addReply(uid, c, text, { status: 'queued', template: t });
+        autoReply = { template: t.name };
+      }
+    }
+    return { contactId: c.id, isNewContact, isNewMessage: true, autoReply };
   }
 
   const parse = (j, d) => { try { const v = JSON.parse(j); return v == null ? d : v; } catch (_) { return d; } };
@@ -118,7 +174,7 @@ function init(db, { dbAll, dbGet, dbRun }) {
     };
   }
 
-  return { stagesOf, adFor, importMessage, contactSummary, parse };
+  return { stagesOf, adFor, importMessage, contactSummary, parse, settingsOf, templatesOf, renderFor, addReply };
 }
 
 /**
@@ -233,14 +289,90 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, requireAuth, dataDir }) 
   // Antwort festhalten. Senden über den Anschluss kommt mit dem Kleinanzeigen-/E-Mail-Anschluss;
   // bis dahin gilt sie als "selbst verschickt" (kopiert und im Portal abgeschickt).
   app.post('/api/ll/contacts/:id/messages', guard, (req, res) => {
-    const c = own('ll_contacts', req.params.id, req.session.userId);
+    const uid = req.session.userId;
+    const c = own('ll_contacts', req.params.id, uid);
     if (!c) return res.status(404).json({ error: 'Interessent nicht gefunden' });
     const body = str(req.body?.body, 20000);
     if (!body) return res.status(400).json({ error: 'Die Nachricht ist leer' });
-    dbRun('INSERT INTO ll_messages (contact_id,direction,body,status) VALUES (?,?,?,?)', [c.id, 'out', body, 'manual']);
-    dbRun('UPDATE ll_contacts SET last_message_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?', [c.id]);
+    const template = req.body?.template_id ? own('ll_templates', req.body.template_id, uid) : null;
+    ll.addReply(uid, c, body, { status: 'manual', template });
     saveDb();
-    res.json({ success: true });
+    res.json({ success: true, stage_id: dbGet('SELECT stage_id FROM ll_contacts WHERE id=?', [c.id]).stage_id });
+  });
+
+  // Vorlage für einen Interessenten ausfüllen (zum Einfügen ins Antwortfeld)
+  app.post('/api/ll/contacts/:id/render', guard, (req, res) => {
+    const uid = req.session.userId;
+    const c = own('ll_contacts', req.params.id, uid);
+    const t = own('ll_templates', req.body?.template_id, uid);
+    if (!c || !t) return res.status(404).json({ error: 'Nicht gefunden' });
+    res.json(ll.renderFor(uid, t.body, c));
+  });
+
+  // Vorschau beim Bearbeiten: Beispiel-Interessent, optional eine echte Anzeige (für Titel/Nummer/Termine)
+  app.post('/api/ll/templates/preview', guard, (req, res) => {
+    const uid = req.session.userId;
+    const ad = req.body?.ad_id ? own('ll_ads', req.body.ad_id, uid) : null;
+    res.json(Templates.render(str(req.body?.body, 5000), {
+      contact: { name: 'Alex Beispiel' },
+      ad: ad || { title: 'Helle 2-Zimmer-Wohnung', ad_ref: '1234567890', viewing_slots: 'Di, 18:00 Uhr\nSa, 11:00 Uhr' },
+      settings: ll.settingsOf(uid) }));
+  });
+
+  // ── Vorlagen und Unterschrift ──
+  app.get('/api/ll/templates', guard, (req, res) => {
+    const uid = req.session.userId;
+    res.json({ templates: ll.templatesOf(uid), placeholders: Templates.PLACEHOLDERS, signature: ll.settingsOf(uid).signature });
+  });
+  function templateInput(uid, b) {
+    const name = str(b.name, 60);
+    if (!name) return { error: 'Bitte einen Namen angeben' };
+    const body = str(b.body, 5000);
+    if (!body) return { error: 'Die Vorlage ist leer' };
+    if (b.stage_id != null && !own('ll_stages', b.stage_id, uid)) return { error: 'Unbekannte Stufe' };
+    const adIds = Array.isArray(b.ad_ids) ? [...new Set(b.ad_ids.map(Number))].filter(id => own('ll_ads', id, uid)).slice(0, 100) : [];
+    return { value: [name, body, b.stage_id ?? null, b.auto_first ? 1 : 0, JSON.stringify(adIds)] };
+  }
+  app.post('/api/ll/templates', guard, (req, res) => {
+    const uid = req.session.userId;
+    if (ll.templatesOf(uid).length >= 30) return res.status(400).json({ error: 'Höchstens 30 Vorlagen' });
+    const { value, error } = templateInput(uid, req.body || {});
+    if (error) return res.status(400).json({ error });
+    dbRun('INSERT INTO ll_templates (user_id,name,body,stage_id,auto_first,ad_ids_json,position) VALUES (?,?,?,?,?,?,?)',
+      [uid, ...value, ll.templatesOf(uid).length]);
+    saveDb();
+    res.json({ success: true, templates: ll.templatesOf(uid) });
+  });
+  app.patch('/api/ll/templates/:id', guard, (req, res) => {
+    const uid = req.session.userId;
+    const t = own('ll_templates', req.params.id, uid);
+    if (!t) return res.status(404).json({ error: 'Vorlage nicht gefunden' });
+    const { value, error } = templateInput(uid, { ...t, ad_ids: JSON.parse(t.ad_ids_json || '[]'), ...req.body });
+    if (error) return res.status(400).json({ error });
+    dbRun('UPDATE ll_templates SET name=?, body=?, stage_id=?, auto_first=?, ad_ids_json=? WHERE id=?', [...value, t.id]);
+    saveDb();
+    res.json({ success: true, templates: ll.templatesOf(uid) });
+  });
+  app.delete('/api/ll/templates/:id', guard, (req, res) => {
+    const uid = req.session.userId;
+    const t = own('ll_templates', req.params.id, uid);
+    if (!t) return res.status(404).json({ error: 'Vorlage nicht gefunden' });
+    dbRun('DELETE FROM ll_templates WHERE id=?', [t.id]);
+    saveDb();
+    res.json({ success: true, templates: ll.templatesOf(uid) });
+  });
+  app.patch('/api/ll/settings', guard, (req, res) => {
+    const uid = req.session.userId;
+    ll.settingsOf(uid);
+    const b = req.body || {};
+    if (b.signature !== undefined) dbRun('UPDATE ll_settings SET signature=? WHERE user_id=?', [str(b.signature, 500), uid]);
+    if (b.retention_months !== undefined) {
+      const m = Number(b.retention_months);
+      if (![0, 1, 3, 6, 12, 24].includes(m)) return res.status(400).json({ error: 'Ungültige Frist' });
+      dbRun('UPDATE ll_settings SET retention_months=? WHERE user_id=?', [m, uid]);
+    }
+    saveDb();
+    res.json({ success: true, settings: ll.settingsOf(uid) });
   });
 
   // ── Stufen ──
@@ -281,6 +413,7 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, requireAuth, dataDir }) 
     if (list.length <= 2) return res.status(400).json({ error: 'Mindestens zwei Stufen müssen bleiben' });
     const fallback = list.find(s => s.id !== st.id);
     dbRun('UPDATE ll_contacts SET stage_id=? WHERE user_id=? AND stage_id=?', [fallback.id, uid, st.id]);
+    dbRun('UPDATE ll_templates SET stage_id=NULL WHERE user_id=? AND stage_id=?', [uid, st.id]);
     dbRun('DELETE FROM ll_stages WHERE id=?', [st.id]);
     saveDb();
     res.json({ success: true, stages: ll.stagesOf(uid), movedTo: fallback.name });
@@ -386,6 +519,7 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, requireAuth, dataDir }) 
     const b = req.body || {};
     if (b.title !== undefined && !str(b.title, 200)) return res.status(400).json({ error: 'Titel darf nicht leer sein' });
     if (b.status !== undefined && !['active', 'reserved', 'closed'].includes(b.status)) return res.status(400).json({ error: 'Ungültiger Status' });
+    if (b.viewing_slots !== undefined) dbRun('UPDATE ll_ads SET viewing_slots=? WHERE id=?', [str(b.viewing_slots, 1000), a.id]);
     dbRun(`UPDATE ll_ads SET title=?, folder=?, status=?, closed_at=? WHERE id=?`, [
       b.title !== undefined ? str(b.title, 200) : a.title,
       b.folder !== undefined ? str(b.folder, 40) : a.folder,

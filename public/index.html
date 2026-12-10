@@ -857,6 +857,7 @@
       <section class="ll-c-pane ll-c-thread-col" data-pane="thread">
         <div id="ll-c-thread" class="ll-thread"></div>
         <div class="ll-reply">
+          <select id="ll-c-tpl" aria-label="Vorlage einfügen"><option value="">Vorlage einfügen …</option></select>
           <textarea id="ll-c-reply" rows="3" maxlength="20000" placeholder="Antwort schreiben …" aria-label="Antwort"></textarea>
           <div class="ll-reply-actions">
             <span class="notify-sub">Direkt senden kommt mit dem Kleinanzeigen-Anschluss – bis dahin kopieren und dort abschicken.</span>
@@ -958,6 +959,47 @@
     <div class="field-group"><label for="ll-ad-ref">Anzeigennummer bei Kleinanzeigen (optional)</label><input type="text" id="ll-ad-ref" maxlength="30" inputmode="numeric"></div>
     <button type="button" class="btn-primary" id="ll-ad-save">Speichern</button>
     <p class="form-error" id="ll-ad-error"></p>
+  </div>
+</div>
+
+<!-- Vorlage bearbeiten -->
+<div id="ll-tpl-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="ll-tpl-title">
+    <div class="sheet-head"><h3 id="ll-tpl-title">Vorlage</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <div class="field-group"><label for="ll-tpl-name">Name</label><input type="text" id="ll-tpl-name" maxlength="60"></div>
+    <div class="field-group"><label for="ll-tpl-body">Text</label>
+      <textarea id="ll-tpl-body" rows="9" maxlength="5000"></textarea>
+      <div class="ll-chips" id="ll-tpl-chips" aria-label="Platzhalter einfügen"></div></div>
+    <div class="field-group"><label for="ll-tpl-stage">Beim Senden verschieben nach</label>
+      <select id="ll-tpl-stage"></select>
+      <small class="notify-sub">Nur vorwärts – wer schon weiter ist, bleibt, wo er ist. Zusage und Absage gelten immer.</small></div>
+    <label class="ll-check"><input type="checkbox" id="ll-tpl-auto"> Automatisch als erste Antwort auf neue Anfragen</label>
+    <div id="ll-tpl-scope" class="ll-tpl-scope">
+      <label class="ll-check"><input type="radio" name="ll-tpl-scope" value="all" checked> für alle Anzeigen</label>
+      <label class="ll-check"><input type="radio" name="ll-tpl-scope" value="some"> nur für bestimmte Anzeigen</label>
+      <div id="ll-tpl-ads" class="ll-tpl-ads"></div>
+    </div>
+    <div class="section-label">Vorschau</div>
+    <pre class="ll-tpl-preview" id="ll-tpl-preview"></pre>
+    <p class="form-error" id="ll-tpl-warn"></p>
+    <p class="form-error" id="ll-tpl-error"></p>
+    <div class="ll-sheet-actions">
+      <button type="button" class="btn-ghost compact" id="ll-tpl-delete">Löschen</button>
+      <button type="button" class="btn-primary" id="ll-tpl-save">Speichern</button>
+    </div>
+  </div>
+</div>
+
+<!-- Besichtigungstermine einer Anzeige -->
+<div id="ll-slots-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="ll-slots-title">
+    <div class="sheet-head"><h3 id="ll-slots-title">Besichtigungstermine</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <p class="notify-sub" id="ll-slots-ad"></p>
+    <div class="field-group"><label for="ll-slots-text">Ein Termin pro Zeile – erscheint in Vorlagen bei {termine}</label>
+      <textarea id="ll-slots-text" rows="6" maxlength="1000" placeholder="Di, 14.1., 18:00 Uhr&#10;Sa, 18.1., 11:00 Uhr"></textarea></div>
+    <button type="button" class="btn-primary" id="ll-slots-save">Speichern</button>
   </div>
 </div>
 

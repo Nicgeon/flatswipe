@@ -860,8 +860,7 @@ app.post('/api/auth/reset-password', authLimiter, async (req, res) => {
 // ── User settings ──────────────────────────────────────────
 // Vermieter-Bereich (server/landlord.js); ll wird in initDb angelegt
 let ll = null;
-Landlord.routes(app, { get stagesOf() { return ll.stagesOf; }, get adFor() { return ll.adFor; }, get importMessage() { return ll.importMessage; },
-  get contactSummary() { return ll.contactSummary; }, get parse() { return ll.parse; } },
+Landlord.routes(app, new Proxy({}, { get: (_, k) => ll[k] }),
   { dbAll, dbGet, dbRun, saveDb: (...a) => saveDb(...a), requireAuth, dataDir: path.dirname(path.resolve(dbPath)) });
 
 app.put('/api/user/landlord', requireAuth, (req, res) => {
