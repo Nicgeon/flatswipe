@@ -116,6 +116,7 @@
   <div id="view-swipe" class="view active">
     <div class="swipe-layout">
       <div class="swipe-main">
+        <div class="swipe-cats" id="swipe-cats" role="tablist" aria-label="Kategorie" hidden></div>
         <div class="card-stack" id="card-stack">
           <div class="empty-state" id="empty-swipe">
             <div class="empty-icon i" data-icon="cards"></div>
@@ -789,6 +790,8 @@
       <h3 id="search-sheet-title">Neue Suche</h3>
       <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button>
     </div>
+    <p class="notify-sub" id="search-welcome" hidden>Sag Flatswipe, was und wo du suchst – neue Treffer landen dann automatisch zum Swipen bei dir.
+      Du kannst das jederzeit unter <b>Suche</b> ändern oder <button type="button" class="btn-link" data-close-sheet>erst einmal überspringen</button>.</p>
     <div class="field-group">
       <label id="search-cats-label">Was suchst du?</label>
       <div class="cat-chips" id="search-cats" role="radiogroup" aria-labelledby="search-cats-label"></div>

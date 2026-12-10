@@ -1502,3 +1502,12 @@ body.rated-selecting #view-rated .view-content { padding-bottom:150px; }
 .place-list li { padding:10px 12px;border-radius:8px;cursor:pointer;font-size:.92rem; }
 .place-list li[aria-selected="true"], .place-list li:hover { background:var(--hover-bg); }
 .place-list .place-none { color:var(--text3);cursor:default; }
+
+/* Kategorie-Umschalter über dem Swipe-Stapel */
+.swipe-cats { display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:2px 16px 10px;width:100%;max-width:480px;margin:0 auto;box-sizing:border-box; }
+.swipe-cats[hidden] { display:none; }
+.swipe-cats::-webkit-scrollbar { display:none; }
+.swipe-cat { display:inline-flex;align-items:center;gap:6px;flex:none;padding:7px 12px;border-radius:20px;border:1px solid var(--border);background:var(--bg2);color:var(--text2);font:inherit;font-size:.85rem;cursor:pointer; }
+.swipe-cat .cnt { font-size:.72rem;color:var(--text3); }
+.swipe-cat[aria-selected="true"] { background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600; }
+.swipe-cat[aria-selected="true"] .cnt { color:var(--on-accent);opacity:.75; }

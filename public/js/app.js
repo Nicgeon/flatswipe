@@ -191,7 +191,12 @@ $id('register-form').addEventListener('submit', async e => {
     username: $id('reg-username').value, email: $id('reg-email').value, password: $id('reg-password').value,
   }});
   if (d.error) return setErr('reg-error', d.error);
-  onLogin(d);
+  await onLogin(d);
+  // Willkommen: gleich die erste Suche einrichten (überspringbar)
+  searchForm.reset();
+  $id('search-sheet-title').textContent = 'Willkommen! Was suchst du?';
+  $id('search-welcome').hidden = false;
+  sheets.open('search-sheet');
 });
 
 // Forgot password
@@ -1184,12 +1189,42 @@ document.addEventListener('click', e => {
 // ══════════════════════════════════════════════════════════
 //  SWIPE ENGINE
 // ══════════════════════════════════════════════════════════
+// Kategorie-Umschalter über dem Stapel ("Alle · Wohnungen · Autos"), nur wenn es mehr als eine gibt
+let swipeCategory = '';
+try { swipeCategory = localStorage.getItem('ws-swipe-cat') || ''; } catch (_) {}
+function renderSwipeCats(counts) {
+  const keys = Object.keys(counts).filter(k => counts[k] > 0 && Cat.CATEGORIES[k]);
+  const bar = $id('swipe-cats');
+  if (keys.length < 2) { bar.hidden = true; bar.innerHTML = ''; return; }
+  const total = keys.reduce((n, k) => n + counts[k], 0);
+  const chip = (key, label, n, ic) => `<button type="button" role="tab" class="swipe-cat" data-swipe-cat="${key}" aria-selected="${swipeCategory === key}">`
+    + `${ic ? icon(ic, 'sm') : ''}${esc(label)}<span class="cnt">${n}</span></button>`;
+  bar.innerHTML = chip('', 'Alle', total) + keys.map(k => chip(k, Cat.CATEGORIES[k].label, counts[k], Cat.CATEGORIES[k].icon)).join('');
+  bar.hidden = false;
+}
+$id('swipe-cats').addEventListener('click', e => {
+  const b = e.target.closest('[data-swipe-cat]');
+  if (!b || b.dataset.swipeCat === swipeCategory) return;
+  swipeCategory = b.dataset.swipeCat;
+  try { localStorage.setItem('ws-swipe-cat', swipeCategory); } catch (_) {}
+  state.swipeQueue = [];
+  $id('card-stack').querySelectorAll('.swipe-card').forEach(c => c.remove());
+  loadSwipeQueue();
+});
+
 async function loadSwipeQueue() {
-  const d = await api('/api/listings/swipe');
+  let d = await api(`/api/listings/swipe${swipeCategory ? `?category=${encodeURIComponent(swipeCategory)}` : ''}`);
+  const counts = d.counts || {};
+  if (swipeCategory && !counts[swipeCategory]) {                   // gewählte Kategorie ist leer → alle zeigen
+    swipeCategory = '';
+    try { localStorage.removeItem('ws-swipe-cat'); } catch (_) {}
+    d = await api('/api/listings/swipe');
+  }
   state.swipeQueue = d.listings || [];
+  renderSwipeCats(counts);
   updateUndoButton();
-  // Show badge on tab if there are unswiped listings
-  updateSwipeBadge(state.swipeQueue.length);
+  // Show badge on tab if there are unswiped listings (all categories)
+  updateSwipeBadge(Object.values(counts).reduce((n, c) => n + c, 0));
   renderStack();
   prefetchUpcomingImages();
 }
@@ -2088,6 +2123,7 @@ async function loadSearches() {
 const searchForm = {
   editingId: null, category: 'wohnung', place: null, _t: null, _seq: 0, _active: -1, _items: [],
   reset() {
+    $id('search-welcome').hidden = true;
     this.fill({ category: 'wohnung', rubrik: null, place_id: null, place_label: '', radius_km: 20, price_min: null, price_max: null,
                 name: '', visibility: 'private', visibility_id: null });
     this.editingId = null;

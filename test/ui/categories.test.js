@@ -13,7 +13,12 @@ const { watchCsp, cspViolations } = require('../helpers/csp');
     const api = (method, p, body) => page.evaluate(([m, p, body]) => fetch(p, { method: m, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then(r => r.json()), [method, p, body]);
     await page.goto(B);
     if (first) {
-      await api('POST', '/api/auth/register', { username: 'Dana', email: 'dana@x.de', password: 'secret123' });
+      await page.click('.auth-tabs [data-tab="register"]');
+      await page.fill('#reg-username', 'Dana'); await page.fill('#reg-email', 'dana@x.de'); await page.fill('#reg-password', 'secret123');
+      await page.click('#register-form button[type=submit]'); await page.waitForTimeout(1000);
+      ok(await page.evaluate(() => document.getElementById('search-sheet').style.display === 'flex') && /Willkommen/.test(await page.textContent('#search-sheet-title')), `${L}: after signing up, the welcome step asks what you are looking for`);
+      await page.click('#search-welcome [data-close-sheet]'); await page.waitForTimeout(200);
+      ok(await page.evaluate(() => document.getElementById('search-sheet').style.display !== 'flex'), `${L}: it can be skipped`);
       for (const [label, url] of [['Autos', 'https://www.kleinanzeigen.de/s-autos/bremen/c216l1r20'], ['Wohnungen', 'https://www.kleinanzeigen.de/s-wohnung-mieten/bremen/c203l1']]) {
         const { job } = await api('POST', '/api/jobs', { label, search_url: url, visibility: 'global' });
         await api('POST', `/api/jobs/${job.id}/run`);
@@ -22,6 +27,14 @@ const { watchCsp, cspViolations } = require('../helpers/csp');
     } else await api('POST', '/api/auth/login', { email: 'dana@x.de', password: 'secret123' });
     await page.reload(); await page.waitForSelector('.swipe-card', { timeout: 8000 }); await page.waitForTimeout(500);
 
+    // category switcher above the stack (two categories in the stack)
+    ok((await page.locator('#swipe-cats button').allInnerTexts()).map(t => t.replace(/\s+/g, ' ')).join('|') === 'Alle 3|Autos 2|Wohnungen 1', `${L}: category chips with counts`);
+    await page.click('[data-swipe-cat="wohnung"]'); await page.waitForTimeout(700);
+    ok(await page.locator('.swipe-card').count() === 1 && await page.locator('.swipe-card', { hasText: '2-Zimmer Neustadt' }).count() === 1, `${L}: "Wohnungen" shows only the flat`);
+    await page.reload(); await page.waitForSelector('.swipe-card'); await page.waitForTimeout(500);
+    ok((await page.getAttribute('[data-swipe-cat="wohnung"]', 'aria-selected')) === 'true' && await page.locator('.swipe-card').count() === 1, `${L}: the choice is remembered`);
+    await page.click('[data-swipe-cat=""]'); await page.waitForTimeout(700);
+    ok(await page.locator('.swipe-card').count() >= 2, `${L}: "Alle" shows everything again`);
     const card = page.locator('.swipe-card', { hasText: 'VW Golf 7 1.4 TSI' });
     const carText = await card.innerText();
     ok(/12\.500 € VB/.test(carText) && !/kalt/.test(carText), `${L}: car card shows its price without "kalt"`);

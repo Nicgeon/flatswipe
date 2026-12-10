@@ -1627,7 +1627,11 @@ app.get('/api/listings/swipe', requireAuth, (req, res) => {
     if (!byFlat.has(k)) byFlat.set(k, { ...r, _skip_marker: r._skipped ? 'skip' : null, also_on: [] });
     else byFlat.get(k).also_on.push({ id: r.id, platform: r.platform, url: r.url, status: r.status });
   }
-  const listings = [...byFlat.values()];
+  let listings = [...byFlat.values()];
+  // Anzahl je Kategorie (für den Umschalter über dem Stapel), dann ggf. nur eine Kategorie
+  const counts = {};
+  for (const l of listings) { const c = l.category || 'wohnung'; counts[c] = (counts[c] || 0) + 1; }
+  if (Categories.isCategory(req.query.category)) listings = listings.filter(l => (l.category || 'wohnung') === req.query.category);
 
   // ── Group-priority sort ──────────────────────────────────
   // Bring listings other group members already reacted to towards the
@@ -1680,7 +1684,7 @@ app.get('/api/listings/swipe', requireAuth, (req, res) => {
     return new Date(b.added_at + 'Z') - new Date(a.added_at + 'Z');
   });
 
-  res.json({ listings });
+  res.json({ listings, counts });
 });
 
 app.post('/api/listings/swipe', requireAuth, async (req, res) => {
