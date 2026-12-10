@@ -396,6 +396,8 @@ async function initDb() {
   // Gespeicherte Suchen (searches.js): Flatswipe legt die Agenten selbst an. managed = Agent gehört
   // zu gespeicherten Suchen (nicht in "Eigene Such-URLs", wird gelöscht, wenn keine Suche ihn mehr nutzt).
   migrate("ALTER TABLE search_jobs ADD COLUMN managed         INTEGER DEFAULT 0");
+  // Vermieter-Modus (Nachrichten von Interessenten organisieren), pro Konto zuschaltbar
+  migrate("ALTER TABLE users       ADD COLUMN landlord        INTEGER DEFAULT 0");
   db.exec(`
     CREATE TABLE IF NOT EXISTS saved_searches (
       id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -804,7 +806,7 @@ app.post('/api/auth/logout', (req, res) => { req.session.destroy(); res.json({ s
 
 app.get('/api/auth/me', (req, res) => {
   if (!req.session.userId) return res.json({ loggedIn: false });
-  const user = dbGet('SELECT id,username,email,created_at,notify_email,notify_push,notify_match,notify_new,notify_digest_interval,ntfy_topic,ntfy_server,notify_threshold,notify_matrix,is_admin FROM users WHERE id=?', [req.session.userId]);
+  const user = dbGet('SELECT id,username,email,created_at,notify_email,notify_push,notify_match,notify_new,notify_digest_interval,ntfy_topic,ntfy_server,notify_threshold,notify_matrix,is_admin,landlord FROM users WHERE id=?', [req.session.userId]);
   if (!user) return res.json({ loggedIn: false });
   res.json({ loggedIn: true, ...user, notify_matrix: getNotifyMatrix(user) });
 });
@@ -854,6 +856,13 @@ app.post('/api/auth/reset-password', authLimiter, async (req, res) => {
 });
 
 // ── User settings ──────────────────────────────────────────
+app.put('/api/user/landlord', requireAuth, (req, res) => {
+  const enabled = req.body?.enabled === true;
+  dbRun('UPDATE users SET landlord=? WHERE id=?', [enabled ? 1 : 0, req.session.userId]);
+  saveDb();
+  res.json({ success: true, landlord: enabled ? 1 : 0 });
+});
+
 app.put('/api/user/username', requireAuth, (req, res) => {
   const { username } = req.body;
   if (!isStr(username) || !username.trim()) return res.status(400).json({ error: 'Username darf nicht leer sein' });

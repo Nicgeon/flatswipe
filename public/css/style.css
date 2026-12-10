@@ -1511,3 +1511,21 @@ body.rated-selecting #view-rated .view-content { padding-bottom:150px; }
 .swipe-cat .cnt { font-size:.72rem;color:var(--text3); }
 .swipe-cat[aria-selected="true"] { background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600; }
 .swipe-cat[aria-selected="true"] .cnt { color:var(--on-accent);opacity:.75; }
+
+/* ── Vermieter-Modus ── */
+.tab-nav[data-mode-only="landlord"] { display:none; }
+body[data-mode="landlord"] .tab-nav[data-mode-only="search"] { display:none; }
+body[data-mode="landlord"] .tab-nav[data-mode-only="landlord"] { display:flex; }
+body[data-mode="landlord"] .swipe-counter { display:none !important; }
+.mode-switch { display:flex;background:var(--bg3);border:1px solid var(--border);border-radius:20px;padding:2px; }
+.mode-switch[hidden] { display:none; }
+.mode-switch button { border:0;background:none;color:var(--text2);font:inherit;font-size:.8rem;font-weight:600;padding:6px 12px;border-radius:18px;cursor:pointer; }
+.mode-switch button[aria-selected="true"] { background:var(--accent);color:var(--on-accent); }
+.mh-toggle { cursor:pointer; }
+.mh-toggle .toggle-switch { flex:none; }
+.goal-cards { display:flex;flex-direction:column;gap:10px; }
+.goal-card { display:flex;align-items:center;gap:14px;padding:14px;border:1px solid var(--border-input);border-radius:16px;background:var(--bg3);color:var(--text);font:inherit;text-align:left;cursor:pointer; }
+.goal-card > span:last-child { display:flex;flex-direction:column;gap:2px; }
+.goal-card > span:last-child > span { font-size:var(--fs-small);color:var(--text2); }
+.goal-card[aria-pressed="true"] { border-color:var(--accent);background:var(--accent-soft); }
+.ll-page { width:100%;max-width:1100px;margin:0 auto; }

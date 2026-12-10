@@ -96,7 +96,21 @@ function showScreen(id) {
 
 // Which bottom-bar / header tab a page belongs to
 const TAB_OF = { swipe:'swipe', rated:'rated', groups:'groups', jobs:'search', add:'search', archive:'search',
-                 me:'me', profile:'me', account:'me', notify:'me', admin:'me' };
+                 me:'me', profile:'me', account:'me', notify:'me', admin:'me',
+                 'll-inbox':'ll-inbox', 'll-ads':'ll-ads', 'll-templates':'ll-templates' };
+// Modus der Seite: Vermieter-Seiten beginnen mit "ll-", Profil-Seiten gehören zu beiden (Modus bleibt)
+const SHARED_TABS = ['me'];
+function modeOf(view) { return view.startsWith('ll-') ? 'landlord' : SHARED_TABS.includes(TAB_OF[view]) ? null : 'search'; }
+function setMode(mode) {
+  document.body.dataset.mode = mode;
+  document.querySelectorAll('#mode-switch [data-mode]').forEach(b => b.setAttribute('aria-selected', b.dataset.mode === mode ? 'true' : 'false'));
+}
+function setLandlord(on) {
+  state.landlord = !!on;
+  $id('mode-switch').hidden = !on;
+  $id('landlord-toggle').checked = !!on;
+  if (!on && document.body.dataset.mode === 'landlord') setMode('search');
+}
 const SEARCH_VIEWS = ['jobs', 'add', 'archive'];
 const SEARCH_LABELS = { jobs: 'Suchen', add: 'Hinzufügen', archive: 'Archiv' };
 
@@ -109,6 +123,8 @@ function renderView(name) {
   if (name !== 'profile') window.pfFlush?.();
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   $id(`view-${name}`).classList.add('active');
+  const m = modeOf(name);
+  if (m) setMode(m);
   $id('swipe-counter').style.display = name === 'swipe' ? '' : 'none';
 
   const tab = TAB_OF[name];
@@ -146,6 +162,21 @@ document.querySelectorAll('.tab-nav[data-tab]').forEach(btn =>
     showView(btn.dataset.tab === 'search' ? (state.lastSearchView || 'jobs') : btn.dataset.view))
 );
 $id('account-btn').addEventListener('click', () => showView('me'));
+
+// Suchen | Vermieten (nur sichtbar, wenn der Vermieter-Modus eingeschaltet ist)
+$id('mode-switch').addEventListener('click', e => {
+  const b = e.target.closest('[data-mode]');
+  if (!b || b.dataset.mode === document.body.dataset.mode) return;
+  showView(b.dataset.mode === 'landlord' ? 'll-inbox' : 'swipe');
+});
+async function enableLandlord(on, { open = on } = {}) {
+  const r = await api('/api/user/landlord', { method: 'PUT', body: { enabled: !!on } });
+  if (r.error) { toast('❌ ' + r.error); setLandlord(state.landlord); return; }
+  setLandlord(r.landlord);
+  toast(on ? '🏠 Vermieter-Modus an – oben zwischen Suchen und Vermieten wechseln' : 'Vermieter-Modus aus');
+  if (open) showView('ll-inbox');
+}
+$id('landlord-toggle').addEventListener('change', e => enableLandlord(e.target.checked));
 
 // Tabs inside "Suche": Suchen · Hinzufügen · Archiv
 document.querySelectorAll('[data-subtabs]').forEach(el => {
@@ -192,11 +223,25 @@ $id('register-form').addEventListener('submit', async e => {
   }});
   if (d.error) return setErr('reg-error', d.error);
   await onLogin(d);
-  // Willkommen: gleich die erste Suche einrichten (überspringbar)
-  searchForm.reset();
-  $id('search-sheet-title').textContent = 'Willkommen! Was suchst du?';
-  $id('search-welcome').hidden = false;
-  sheets.open('search-sheet');
+  // Willkommen: Was möchtest du mit Flatswipe? (suchen und/oder vermieten)
+  document.querySelectorAll('#welcome-sheet [data-goal]').forEach(b => b.setAttribute('aria-pressed', b.dataset.goal === 'search' ? 'true' : 'false'));
+  sheets.open('welcome-sheet');
+});
+$id('welcome-sheet').addEventListener('click', e => {
+  const g = e.target.closest('[data-goal]');
+  if (g) g.setAttribute('aria-pressed', g.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+});
+$id('welcome-next').addEventListener('click', async () => {
+  const want = k => $id('welcome-sheet').querySelector(`[data-goal="${k}"]`).getAttribute('aria-pressed') === 'true';
+  const search = want('search'), landlord = want('landlord');
+  sheets.close('welcome-sheet');
+  if (landlord) await enableLandlord(true, { open: !search });
+  if (search) {
+    searchForm.reset();
+    $id('search-sheet-title').textContent = 'Was suchst du?';
+    $id('search-welcome').hidden = false;
+    sheets.open('search-sheet');
+  }
 });
 
 // Forgot password
@@ -227,6 +272,9 @@ async function onLogin(data) {
 
 // Loads what every page needs, then opens the page named in the address (#/suche …)
 async function enterApp() {
+  const me = await api('/api/auth/me');
+  setLandlord(me.landlord);
+  setMode('search');
   await loadGroups();
   nav.start();
   if (nav.current !== 'swipe') loadSwipeQueue();     // keeps the badge on the Swipen tab right

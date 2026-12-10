@@ -32,6 +32,9 @@
     account:  '#/profil/konto',
     notify:   '#/profil/benachrichtigungen',
     admin:    '#/profil/verwaltung',
+    'll-inbox':     '#/vermieten',
+    'll-ads':       '#/vermieten/anzeigen',
+    'll-templates': '#/vermieten/vorlagen',
   };
   const BY_ROUTE = Object.fromEntries(Object.entries(ROUTES).map(([v, r]) => [r, v]));
   BY_ROUTE['#/profil/einstellungen'] = 'account';          // frühere Adresse der Einstellungen
