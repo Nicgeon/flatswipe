@@ -17,6 +17,8 @@ const MemoryStore = require('memorystore')(session);
 const webpush    = require('web-push');
 const { computeClusters } = require('./dedupe');
 const Categories = require('../public/js/categories');
+const Searches = require('./searches');
+const poller = require('./poller');
 const { pollSearchJob, checkExistingListings, detectPlatform, detectCategory, scrapeListing, validateSearchUrl, isUrlAllowed, safeAgentFor, safeHttpsAgent } = require('./poller');
 const mailer     = require('./mailer');
 const P          = require('./profile');
@@ -391,6 +393,34 @@ async function initDb() {
   migrate("ALTER TABLE listings    ADD COLUMN category        TEXT DEFAULT 'wohnung'");
   migrate("ALTER TABLE listings    ADD COLUMN attrs_json      TEXT DEFAULT '{}'");
   migrate("ALTER TABLE search_jobs ADD COLUMN category        TEXT DEFAULT 'wohnung'");
+  // Gespeicherte Suchen (searches.js): Flatswipe legt die Agenten selbst an. managed = Agent gehört
+  // zu gespeicherten Suchen (nicht in "Eigene Such-URLs", wird gelöscht, wenn keine Suche ihn mehr nutzt).
+  migrate("ALTER TABLE search_jobs ADD COLUMN managed         INTEGER DEFAULT 0");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS saved_searches (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      owner_id      INTEGER NOT NULL,
+      name          TEXT NOT NULL,
+      category      TEXT NOT NULL,
+      rubrik        TEXT,
+      place_id      INTEGER,
+      place_label   TEXT,
+      radius_km     INTEGER DEFAULT 0,
+      price_min     INTEGER,
+      price_max     INTEGER,
+      filters_json  TEXT DEFAULT '{}',
+      visibility    TEXT DEFAULT 'private',
+      visibility_id INTEGER,
+      created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    -- Welche Agenten eine Suche nutzt; derselbe Agent kann mehreren Suchen dienen (gleiche URL)
+    CREATE TABLE IF NOT EXISTS search_links (
+      search_id INTEGER NOT NULL,
+      job_id    INTEGER NOT NULL,
+      PRIMARY KEY (search_id, job_id)
+    );
+  `);
   db.exec(`
     CREATE TABLE IF NOT EXISTS listing_sources (
       listing_id    INTEGER NOT NULL,
@@ -512,8 +542,14 @@ const visibleSql = (alias = 'l') => `EXISTS (
     OR (src.job_id IS NOT NULL AND (
       sjv.visibility = 'global'
       OR (sjv.visibility = 'private' AND sjv.added_by = ?)
-      OR (sjv.visibility = 'group' AND sjv.visibility_id IN (SELECT group_id FROM group_members WHERE user_id = ?))))))`;
-const visibleParams = uid => [uid, uid, uid, uid];
+      OR (sjv.visibility = 'group' AND sjv.visibility_id IN (SELECT group_id FROM group_members WHERE user_id = ?))))
+    OR (src.job_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM search_links sl JOIN saved_searches ss ON ss.id = sl.search_id
+      WHERE sl.job_id = src.job_id AND (
+        ss.visibility = 'global' OR ss.owner_id = ?
+        OR (ss.visibility = 'group' AND ss.visibility_id IN (SELECT group_id FROM group_members WHERE user_id = ?)))))))`;
+// A listing is also visible through a saved search (searches.js) that uses its agent.
+const visibleParams = uid => [uid, uid, uid, uid, uid, uid];
 
 // Every copy of one flat counts as one: a rating on any copy hides the others from the swipe stack.
 // "Flat key" = cluster_id for copies of the same flat on several portals, else the listing's own id.
@@ -2168,19 +2204,20 @@ app.get('/api/jobs', requireAuth, (req, res) => {
   if (user?.is_admin) {
     // Admins see everything
     jobs = dbAll(
-      'SELECT sj.*, u.username as owner_name FROM search_jobs sj LEFT JOIN users u ON u.id = sj.added_by ORDER BY sj.created_at DESC'
+      `SELECT sj.*, u.username as owner_name FROM search_jobs sj LEFT JOIN users u ON u.id = sj.added_by
+       ${req.query.managed === '1' ? '' : 'WHERE COALESCE(sj.managed, 0) = 0'} ORDER BY sj.created_at DESC`
     );
   } else {
     jobs = dbAll(`
       SELECT DISTINCT sj.*, u.username as owner_name
       FROM search_jobs sj
       LEFT JOIN users u ON u.id = sj.added_by
-      WHERE sj.visibility = 'global'
+      WHERE COALESCE(sj.managed, 0) = 0 AND (sj.visibility = 'global'
          OR sj.added_by = ?
          OR (sj.visibility = 'private' AND sj.added_by = ?)
          OR (sj.visibility = 'group' AND sj.visibility_id IN (
               SELECT group_id FROM group_members WHERE user_id = ?
-            ))
+            )))
       ORDER BY sj.created_at DESC
     `, [uid, uid, uid]);
   }
@@ -2262,8 +2299,136 @@ app.delete('/api/jobs/:id', requireAuth, (req, res) => {
   if (!job) return res.status(404).json({ error: 'Job nicht gefunden' });
   const user = dbGet('SELECT id, is_admin FROM users WHERE id=?', [req.session.userId]);
   if (!canManageJob(job, user)) return res.status(403).json({ error: 'Kein Zugriff auf diesen Suchagenten' });
-  dbRun('DELETE FROM search_jobs WHERE id=?', [req.params.id]);
-  dbRun('DELETE FROM listing_sources WHERE job_id=?', [req.params.id]);
+  if (dbGet('SELECT 1 FROM search_links WHERE job_id=?', [job.id])) {
+    // Gespeicherte Suchen nutzen ihn noch: aus "Eigene Such-URLs" nehmen, weiterlaufen lassen
+    dbRun("UPDATE search_jobs SET managed=1, added_by=NULL, visibility='private', visibility_id=NULL WHERE id=?", [job.id]);
+  } else {
+    deleteJob(job.id);
+  }
+  saveDb();
+  res.json({ success: true });
+});
+
+function deleteJob(jobId) {
+  dbRun('DELETE FROM search_jobs WHERE id=?', [jobId]);
+  dbRun('DELETE FROM listing_sources WHERE job_id=?', [jobId]);
+}
+
+// ── Gespeicherte Suchen ("Meine Suchen", searches.js) ─────
+// Gleicht die Agenten einer Suche mit ihren Such-URLs ab: vorhandene Agenten mit derselben URL werden
+// mitgenutzt, fehlende angelegt, nicht mehr gebrauchte gelöst (und gelöscht, wenn sie nur für
+// gespeicherte Suchen da waren). Gibt die neu angelegten Agenten zurück (die sofort laufen sollen).
+function syncSearch(search) {
+  const created = [];
+  const wanted = [];
+  for (const { url, platform } of Searches.buildUrls(search)) {
+    let job = dbGet('SELECT * FROM search_jobs WHERE search_url=?', [url]);
+    if (!job) {
+      const r = dbRun(`INSERT INTO search_jobs (label,search_url,platform,category,interval_min,added_by,visibility,visibility_id,managed)
+                       VALUES (?,?,?,?,60,NULL,'private',NULL,1)`, [search.name, url, platform, search.category]);
+      job = dbGet('SELECT * FROM search_jobs WHERE id=?', [r.lastInsertRowid]);
+      created.push(job);
+    }
+    wanted.push(job.id);
+    dbRun('INSERT OR IGNORE INTO search_links (search_id, job_id) VALUES (?,?)', [search.id, job.id]);
+  }
+  for (const { job_id } of dbAll('SELECT job_id FROM search_links WHERE search_id=?', [search.id])) {
+    if (wanted.includes(job_id)) continue;
+    dbRun('DELETE FROM search_links WHERE search_id=? AND job_id=?', [search.id, job_id]);
+    releaseManagedJob(job_id);
+  }
+  return created;
+}
+function releaseManagedJob(jobId) {
+  const job = dbGet('SELECT managed FROM search_jobs WHERE id=?', [jobId]);
+  if (job && job.managed && !dbGet('SELECT 1 FROM search_links WHERE job_id=?', [jobId])) deleteJob(jobId);
+}
+function searchView(ss) {
+  const jobs = dbAll(`SELECT sj.id, sj.platform, sj.active, sj.last_run, sj.last_error, sj.last_new, sj.total_found
+                      FROM search_jobs sj JOIN search_links sl ON sl.job_id = sj.id WHERE sl.search_id = ?`, [ss.id]);
+  const found = dbGet(`SELECT COUNT(DISTINCT src.listing_id) AS n FROM listing_sources src
+                       JOIN search_links sl ON sl.job_id = src.job_id WHERE sl.search_id = ?`, [ss.id]).n;
+  return { ...ss, jobs, found };
+}
+const canEditSearch = (ss, uid) => ss && ss.owner_id === uid;
+function checkSearchGroup(v, uid) {
+  return v.visibility !== 'group' || !!dbGet('SELECT 1 FROM group_members WHERE group_id=? AND user_id=?', [v.visibility_id, uid]);
+}
+
+// Orte für das Suchformular (Kleinanzeigen-Orts-IDs), mit Zwischenspeicher und Bremse je Nutzer
+const _placeCache = new Map();          // Anfrage → { at, places }
+const _placeHits  = new Map();          // Nutzer → [Zeitpunkte]
+app.get('/api/places', requireAuth, async (req, res) => {
+  const q = String(req.query.q || '').trim().toLowerCase().slice(0, 60);
+  if (q.length < 2) return res.json({ places: [] });
+  const hit = _placeCache.get(q);
+  if (hit && Date.now() - hit.at < 24 * 3600 * 1000) return res.json({ places: hit.places });
+  const now = Date.now();
+  const recent = (_placeHits.get(req.session.userId) || []).filter(t => now - t < 60000);
+  if (recent.length >= 30) return res.status(429).json({ error: 'Zu viele Anfragen – bitte kurz warten' });
+  _placeHits.set(req.session.userId, [...recent, now]);
+  try {
+    const places = await poller.lookupPlaces(q);
+    if (_placeCache.size > 2000) _placeCache.clear();
+    _placeCache.set(q, { at: now, places });
+    res.json({ places });
+  } catch (e) {
+    console.warn('[Orte]', e.message);
+    res.status(502).json({ error: 'Ortssuche gerade nicht erreichbar' });
+  }
+});
+
+app.get('/api/searches', requireAuth, (req, res) => {
+  const uid = req.session.userId;
+  const rows = dbAll(`SELECT ss.*, u.username AS owner_name FROM saved_searches ss LEFT JOIN users u ON u.id = ss.owner_id
+    WHERE ss.owner_id = ? OR (ss.visibility = 'group' AND ss.visibility_id IN (SELECT group_id FROM group_members WHERE user_id = ?))
+    ORDER BY ss.created_at DESC`, [uid, uid]);
+  res.json({ searches: rows.map(r => ({ ...searchView(r), mine: r.owner_id === uid })) });
+});
+
+app.post('/api/searches', requireAuth, (req, res) => {
+  const uid = req.session.userId;
+  const { value, error } = Searches.normalize(req.body);
+  if (error) return res.status(400).json({ error });
+  if (!checkSearchGroup(value, uid)) return res.status(403).json({ error: 'Nicht Mitglied dieser Gruppe' });
+  if (dbGet('SELECT COUNT(*) AS n FROM saved_searches WHERE owner_id=?', [uid]).n >= 20)
+    return res.status(400).json({ error: 'Höchstens 20 gespeicherte Suchen je Konto' });
+  const r = dbRun(`INSERT INTO saved_searches (owner_id,name,category,rubrik,place_id,place_label,radius_km,price_min,price_max,visibility,visibility_id)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    [uid, value.name, value.category, value.rubrik, value.place_id, value.place_label, value.radius_km, value.price_min, value.price_max, value.visibility, value.visibility_id]);
+  const search = dbGet('SELECT * FROM saved_searches WHERE id=?', [r.lastInsertRowid]);
+  const created = syncSearch(search);
+  saveDb();
+  created.forEach(job => runJob(job));
+  res.json({ success: true, search: searchView(search) });
+});
+
+app.patch('/api/searches/:id', requireAuth, (req, res) => {
+  const uid = req.session.userId;
+  const old = dbGet('SELECT * FROM saved_searches WHERE id=?', [req.params.id]);
+  if (!old) return res.status(404).json({ error: 'Suche nicht gefunden' });
+  if (!canEditSearch(old, uid)) return res.status(403).json({ error: 'Nur wer die Suche angelegt hat, kann sie ändern' });
+  const { value, error } = Searches.normalize(req.body);
+  if (error) return res.status(400).json({ error });
+  if (!checkSearchGroup(value, uid)) return res.status(403).json({ error: 'Nicht Mitglied dieser Gruppe' });
+  dbRun(`UPDATE saved_searches SET name=?,category=?,rubrik=?,place_id=?,place_label=?,radius_km=?,price_min=?,price_max=?,visibility=?,visibility_id=?,
+         updated_at=CURRENT_TIMESTAMP WHERE id=?`,
+    [value.name, value.category, value.rubrik, value.place_id, value.place_label, value.radius_km, value.price_min, value.price_max, value.visibility, value.visibility_id, old.id]);
+  const search = dbGet('SELECT * FROM saved_searches WHERE id=?', [old.id]);
+  const created = syncSearch(search);
+  saveDb();
+  created.forEach(job => runJob(job));
+  res.json({ success: true, search: searchView(search) });
+});
+
+app.delete('/api/searches/:id', requireAuth, (req, res) => {
+  const ss = dbGet('SELECT * FROM saved_searches WHERE id=?', [req.params.id]);
+  if (!ss) return res.status(404).json({ error: 'Suche nicht gefunden' });
+  if (!canEditSearch(ss, req.session.userId)) return res.status(403).json({ error: 'Nur wer die Suche angelegt hat, kann sie löschen' });
+  const jobs = dbAll('SELECT job_id FROM search_links WHERE search_id=?', [ss.id]).map(r => r.job_id);
+  dbRun('DELETE FROM search_links WHERE search_id=?', [ss.id]);
+  dbRun('DELETE FROM saved_searches WHERE id=?', [ss.id]);
+  jobs.forEach(releaseManagedJob);
   saveDb();
   res.json({ success: true });
 });
@@ -2392,6 +2557,13 @@ async function runJob(job) {
           SELECT u.* FROM users u
           JOIN group_members gm ON gm.user_id = u.id AND gm.group_id = ?
         `, [job.visibility_id]);
+      }
+      // plus everyone a saved search using this agent is visible to
+      for (const ss of dbAll('SELECT ss.* FROM saved_searches ss JOIN search_links sl ON sl.search_id = ss.id WHERE sl.job_id = ?', [job.id])) {
+        const more = ss.visibility === 'global' ? dbAll('SELECT * FROM users')
+          : ss.visibility === 'group' ? dbAll('SELECT u.* FROM users u JOIN group_members gm ON gm.user_id = u.id AND gm.group_id = ?', [ss.visibility_id])
+          : dbAll('SELECT * FROM users WHERE id=?', [ss.owner_id]);
+        for (const u of more) if (!candidateUsers.some(c => c.id === u.id)) candidateUsers.push(u);
       }
       const eligibleUsers = candidateUsers.filter(u => {
         const m = getNotifyMatrix(u).new;

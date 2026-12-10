@@ -120,9 +120,9 @@
           <div class="empty-state" id="empty-swipe">
             <div class="empty-icon i" data-icon="cards"></div>
             <p>Keine neuen Inserate.</p>
-            <p class="empty-sub">Neue Treffer deiner Suchagenten landen automatisch hier.</p>
+            <p class="empty-sub">Neue Treffer deiner Suchen landen automatisch hier.</p>
             <div class="empty-actions">
-              <button class="btn-primary empty-action" data-open-sheet="job-sheet" data-sheet-view="jobs"><span class="i sm" data-icon="agent"></span>Suchagent einrichten</button>
+              <button class="btn-primary empty-action" data-open-sheet="search-sheet" data-sheet-view="jobs"><span class="i sm" data-icon="agent"></span>Suche einrichten</button>
               <button class="btn-secondary empty-action" data-open-sheet="add-sheet" data-sheet-view="add"><span class="i sm" data-icon="link"></span>Inserat per Link</button>
             </div>
           </div>
@@ -335,22 +335,28 @@
       <div class="sub-tabs" data-subtabs></div>
       <div class="page-head">
         <div>
-          <h2 class="view-title">Suchagenten</h2>
-          <p class="view-subtitle">Beobachten Suchergebnisse und holen neue Inserate automatisch.</p>
+          <h2 class="view-title">Meine Suchen</h2>
+          <p class="view-subtitle">Sag Flatswipe, was du suchst und wo – neue Treffer kommen automatisch.</p>
         </div>
-        <button class="btn-primary btn-compact" data-open-sheet="job-sheet"><span class="i sm" data-icon="plus"></span>Neu</button>
+        <button class="btn-primary btn-compact" data-open-sheet="search-sheet"><span class="i sm" data-icon="plus"></span>Neue Suche</button>
+      </div>
+      <div id="searches-list" class="searches-list"></div>
+      <div id="searches-empty" class="empty-state" style="display:none">
+        <div class="empty-icon i" data-icon="agent"></div>
+        <p>Noch keine Suche.</p>
+        <p class="empty-sub">Kategorie, Ort und Umkreis wählen – Flatswipe legt die Suchagenten selbst an.</p>
+        <button class="btn-primary empty-action" data-open-sheet="search-sheet"><span class="i sm" data-icon="plus"></span>Erste Suche einrichten</button>
       </div>
 
-      <div class="jobs-list-header" id="jobs-list-header" style="display:none">
-        <p class="section-label" style="margin-bottom:0">Meine Suchagenten</p>
-        <button class="btn-ghost" id="reset-all-jobs-btn" style="font-size:.78rem;padding:6px 12px"><span class="i sm" data-icon="refresh"></span>Alle zurücksetzen</button>
+      <div class="jobs-list-header" id="jobs-list-header">
+        <p class="section-label" style="margin-bottom:0">Eigene Such-URLs</p>
+        <div class="jobs-list-actions">
+          <button class="btn-ghost" id="reset-all-jobs-btn" style="font-size:.78rem;padding:6px 12px;display:none"><span class="i sm" data-icon="refresh"></span>Alle zurücksetzen</button>
+          <button class="btn-ghost" data-open-sheet="job-sheet" style="font-size:.78rem;padding:6px 12px"><span class="i sm" data-icon="plus"></span>URL</button>
+        </div>
       </div>
       <div id="jobs-list"></div>
-      <div id="jobs-empty" class="empty-state" style="display:none">
-        <div class="empty-icon i" data-icon="agent"></div>
-        <p>Noch keine Suchagenten.</p>
-        <button class="btn-primary empty-action" data-open-sheet="job-sheet"><span class="i sm" data-icon="plus"></span>Ersten Suchagenten einrichten</button>
-      </div>
+      <p id="jobs-empty" class="expert-hint" style="display:none">Für Kenner: eine Suchergebnis-Seite eines Portals direkt als Suchagent – auch für ImmoScout24, Immowelt, Vonovia, LEG und GEWOBA.</p>
     </div>
   </div>
 
@@ -776,11 +782,74 @@
   </div>
 </div>
 
+<!-- Neue Suche (Bottom Sheet) -->
+<div id="search-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="search-sheet-title">
+    <div class="sheet-head">
+      <h3 id="search-sheet-title">Neue Suche</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button>
+    </div>
+    <div class="field-group">
+      <label id="search-cats-label">Was suchst du?</label>
+      <div class="cat-chips" id="search-cats" role="radiogroup" aria-labelledby="search-cats-label"></div>
+    </div>
+    <div class="field-group" id="search-rubrik-row">
+      <label for="search-rubrik">Rubrik</label>
+      <select id="search-rubrik"></select>
+    </div>
+    <div class="field-group place-field">
+      <label for="search-place">Wo?</label>
+      <input type="text" id="search-place" maxlength="60" placeholder="Ort oder PLZ" autocomplete="off"
+             role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-place-list" />
+      <ul id="search-place-list" class="place-list" role="listbox" aria-label="Orte" hidden></ul>
+    </div>
+    <div class="field-row">
+      <div class="field-group">
+        <label for="search-radius">Umkreis</label>
+        <select id="search-radius">
+          <option value="0">nur dieser Ort</option><option value="5">+ 5 km</option><option value="10">+ 10 km</option>
+          <option value="20" selected>+ 20 km</option><option value="30">+ 30 km</option><option value="50">+ 50 km</option>
+          <option value="100">+ 100 km</option><option value="150">+ 150 km</option><option value="200">+ 200 km</option>
+        </select>
+      </div>
+      <div class="field-group">
+        <label for="search-price-max" id="search-price-label">Preis bis</label>
+        <input type="text" id="search-price-max" inputmode="numeric" maxlength="9" placeholder="egal" />
+      </div>
+    </div>
+    <details class="sheet-more">
+      <summary>Erweitert <span class="sheet-more-state" id="search-adv-state"></span></summary>
+      <div class="field-group">
+        <label for="search-price-min" id="search-price-min-label">Preis ab</label>
+        <input type="text" id="search-price-min" inputmode="numeric" maxlength="9" placeholder="egal" />
+      </div>
+      <div class="field-group">
+        <label for="search-name">Name der Suche</label>
+        <input type="text" id="search-name" maxlength="100" placeholder="wird automatisch vergeben" />
+      </div>
+      <div class="field-group">
+        <label for="search-visibility">Wer sieht die Treffer?</label>
+        <select id="search-visibility">
+          <option value="private">Nur ich</option>
+          <option value="group">Eine Gruppe</option>
+          <option value="global">Alle Nutzer</option>
+        </select>
+      </div>
+      <div class="field-group" id="search-visibility-group-row" style="display:none">
+        <label for="search-visibility-group">Gruppe</label>
+        <select id="search-visibility-group"><option value="">Gruppe wählen…</option></select>
+      </div>
+    </details>
+    <button id="search-save-btn" class="btn-primary">Suche starten</button>
+    <p class="form-error" id="search-error"></p>
+  </div>
+</div>
+
 <!-- Neuer Suchagent (Bottom Sheet) -->
 <div id="job-sheet" class="modal sheet" style="display:none">
   <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="job-sheet-title">
     <div class="sheet-head">
-      <h3 id="job-sheet-title">Neuer Suchagent</h3>
+      <h3 id="job-sheet-title">Eigene Such-URL</h3>
       <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button>
     </div>
     <div class="field-group">

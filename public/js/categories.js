@@ -11,6 +11,8 @@
  *   changes  Feldnamen für den Änderungsverlauf
  *   kleinanzeigen  Kategorie-IDs bei Kleinanzeigen (aus Such- und Anzeigen-URLs, siehe
  *            docs/kleinanzeigen-suche.md); alles ohne Zuordnung ist „Sonstiges“
+ *   rubriken Was man in einer gespeicherten Suche wählen kann: Kleinanzeigen-Rubrik (Slug + ID),
+ *            die erste ist die Vorgabe. priceLabel: Beschriftung der Preisgrenze.
  *
  * Ein Feldschlüssel ist eine Spalte von `listings` (Wohnungen haben eigene Spalten) oder
  * `attr:<name>` für die Zusatzangaben in `listings.attrs_json` (alle anderen Kategorien).
@@ -30,6 +32,14 @@
       // Immobilien, Eigentumswohnungen, Auf Zeit & WG, Mietwohnungen, Häuser zur Miete/zum Kauf,
       // Ferien- & Auslandsimmobilien, Neubauprojekte
       kleinanzeigen: [195, 196, 199, 203, 205, 208, 275, 403],
+      priceLabel: 'Miete',
+      rubriken: [
+        { key: 'mieten',      label: 'Wohnung mieten', slug: 's-wohnung-mieten', id: 203 },
+        { key: 'wg',          label: 'WG & auf Zeit',  slug: 's-auf-zeit-wg',    id: 199 },
+        { key: 'haus-mieten', label: 'Haus mieten',    slug: 's-haus-mieten',    id: 205 },
+        { key: 'kaufen',      label: 'Wohnung kaufen', slug: 's-wohnung-kaufen', id: 196 },
+        { key: 'haus-kaufen', label: 'Haus kaufen',    slug: 's-haus-kaufen',    id: 208 },
+      ],
     },
     auto: {
       label: 'Autos', one: 'Auto', icon: 'car',
@@ -40,6 +50,8 @@
                 ['Getriebe', 'attr:getriebe'], ['Fahrzeugtyp', 'attr:fahrzeugtyp'], ['HU bis', 'attr:hu']],
       changes: { title: 'Titel', price: 'Preis' },
       kleinanzeigen: [216],
+      priceLabel: 'Preis',
+      rubriken: [{ key: 'autos', label: 'Autos', slug: 's-autos', id: 216 }],
     },
     sonstiges: {
       label: 'Sonstiges', one: 'Inserat', icon: 'grid',
@@ -48,6 +60,16 @@
       costs:   [],
       details: [['Zustand', 'attr:zustand'], ['Versand', 'attr:versand']],
       changes: { title: 'Titel', price: 'Preis' },
+      priceLabel: 'Preis',
+      rubriken: [
+        { key: 'fahrraeder',  label: 'Fahrräder & Zubehör',      slug: 's-fahrraeder',             id: 217 },
+        { key: 'motorraeder', label: 'Motorräder & Roller',      slug: 's-motorraeder-roller',     id: 305 },
+        { key: 'elektronik',  label: 'Elektronik',               slug: 's-multimedia-elektronik',  id: 161 },
+        { key: 'haus-garten', label: 'Haus & Garten',            slug: 's-haus-garten',            id: 80 },
+        { key: 'mode',        label: 'Mode & Beauty',            slug: 's-mode-beauty',            id: 153 },
+        { key: 'familie',     label: 'Familie, Kind & Baby',     slug: 's-familie-kind-baby',      id: 17 },
+        { key: 'freizeit',    label: 'Freizeit & Hobby',         slug: 's-freizeit-nachbarschaft', id: 185 },
+      ],
     },
   };
   const DEFAULT = 'wohnung';
@@ -119,7 +141,12 @@
     return 'sonstiges';
   }
 
-  const api = { CATEGORIES, DEFAULT, categoryOf, isCategory, attrs, value, priceParts, priceNumber, facts, lists, changeLabel, fromKleinanzeigen };
+  const rubrikOf = (category, key) => {
+    const r = (CATEGORIES[category] || {}).rubriken || [];
+    return r.find(x => x.key === key) || r[0] || null;
+  };
+
+  const api = { CATEGORIES, DEFAULT, categoryOf, isCategory, attrs, value, priceParts, priceNumber, facts, lists, changeLabel, fromKleinanzeigen, rubrikOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Categories = api;
 })(typeof window !== 'undefined' ? window : this);

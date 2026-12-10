@@ -115,12 +115,12 @@ let _acctMeta = null, _acctMetaAt = 0;
 async function loadAccountMeta(force = false) {
   if (!force && _acctMeta && Date.now() - _acctMetaAt < 20000) return _acctMeta;
   const get = async u => { try { return await (await fetch(u)).json(); } catch (_) { return {}; } };
-  const [me, prof, jobs, arch] = await Promise.all([get('/api/auth/me'), get('/api/profile'), get('/api/jobs'), get('/api/archive')]);
+  const [me, prof, jobs, arch, searches] = await Promise.all([get('/api/auth/me'), get('/api/profile'), get('/api/jobs'), get('/api/archive'), get('/api/searches')]);
   _acctMeta = {
     email: me.email || '',
     pct: prof.completeness ? prof.completeness.percent : null,
     missing: prof.completeness ? (prof.completeness.missing || []).length : 0,
-    agents: (jobs.jobs || []).filter(j => j.active).length,
+    agents: (searches.searches || []).length + (jobs.jobs || []).filter(j => j.active).length,   // Suchen + eigene Such-URLs
     archive: (arch.listings || []).length,
   };
   _acctMetaAt = Date.now();

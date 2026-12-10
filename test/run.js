@@ -22,6 +22,7 @@ const filters = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const shotDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flatswipe-shots-'));
 const dupPlan = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'duplicates-plan.json'), 'utf8'));
 const catPlan = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'categories-plan.json'), 'utf8'));
+const searchPlan = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'searches-plan.json'), 'utf8'));
 
 // [file, server setup, extra args]
 const TESTS = [
@@ -31,6 +32,7 @@ const TESTS = [
   ['api/admin-cli.test.js', { seed: true }],
   ['api/limits.test.js', {}],
   ['api/categories.test.js', { plan: catPlan }],
+  ['api/searches.test.js', { plan: searchPlan }],
   ['api/duplicates.test.js', { plan: dupPlan }],
 ];
 if (withUi) for (const size of [['390', '844'], ['1440', '900']]) TESTS.push(

@@ -14,3 +14,7 @@ poller.pollSearchJob = async (job, exists, insert) => {
   }
   return { newCount, totalFound: plan.length };
 };
+
+// Ortssuche ohne Netz: feste Orte (Kleinanzeigen-IDs wie im echten Leben)
+const FAKE_PLACES = [{ id: 1, label: 'Bremen' }, { id: 41, label: 'Neustadt - Bremen' }, { id: 42, label: '28199 Neustadt' }, { id: 917, label: 'Bad Oldesloe - Schleswig-Holstein' }];
+poller.lookupPlaces = async q => FAKE_PLACES.filter(p => p.label.toLowerCase().includes(String(q).toLowerCase()));

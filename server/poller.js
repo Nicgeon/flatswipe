@@ -209,6 +209,21 @@ function extractKleinanzeigenChecktags($) {
   return tags;
 }
 
+// Orte für gespeicherte Suchen: Kleinanzeigen-Orts-IDs zu einem Ort oder einer PLZ
+// (docs/kleinanzeigen-suche.md). → [{ id, label }], ohne "Deutschland" (_0), höchstens 10.
+async function lookupPlaces(query) {
+  const q = String(query || '').trim().slice(0, 60);
+  if (q.length < 2) return [];
+  const url = `https://www.kleinanzeigen.de/s-ort-empfehlungen.json?query=${encodeURIComponent(q)}`;
+  const raw = await fetchPageRaw(url, 10000, [], { ...HONEST_PAGE_HEADERS, Accept: 'application/json' });
+  let data;
+  try { data = JSON.parse(raw.text); } catch (_) { throw new Error('Ortssuche: ungültige Antwort'); }
+  return Object.entries(data || {})
+    .map(([k, label]) => ({ id: Number(String(k).replace(/^_/, '')), label: String(label || '').trim() }))
+    .filter(p => Number.isInteger(p.id) && p.id > 0 && p.label)
+    .slice(0, 10);
+}
+
 async function fetchPage(url, timeoutMs = 18000, allowedFailCodes = []) {
   const res = await fetchPageRaw(url, timeoutMs, allowedFailCodes);
   return res.text;
@@ -1714,7 +1729,7 @@ async function pollSearchJob(job, exists, insert) {
 }
 
 module.exports = {
-  pollSearchJob, checkExistingListings, detectPlatform, detectCategory, scrapeListing, fetchPageRaw, checkListingStatus,
+  pollSearchJob, checkExistingListings, detectPlatform, detectCategory, scrapeListing, fetchPageRaw, checkListingStatus, lookupPlaces,
   extractKleinanzeigenDetails, extractKleinanzeigenChecktags,
   validateSearchUrl, vonoviaSearchUrls, parseVonoviaDetail,
   legSearchUrls, parseLegDetail, gewobaSearchUrls, parseGewobaDetail,

@@ -17,27 +17,27 @@ const { watchCsp, cspViolations } = require('../helpers/csp');
     const sheetOpen = id => page.evaluate(id => document.getElementById(id).style.display === 'flex', id);
 
     // list first, no form on the page
-    ok(!(await shown('#job-label')) && await shown('#jobs-list'), `${L}: Suchagenten page shows the list, no form`);
-    const listTop = await page.evaluate(() => document.getElementById('jobs-list').getBoundingClientRect().top);
-    ok(listTop < h * 0.45, `${L}: list starts in the upper part of the screen (${Math.round(listTop)} px)`);
+    ok(!(await shown('#job-label')) && !(await shown('#search-place')) && await shown('#jobs-list'), `${L}: Suche page shows lists, no form`);
+    const listTop = await page.evaluate(() => document.getElementById('searches-empty').getBoundingClientRect().top);
+    ok(listTop < h * 0.45, `${L}: "Meine Suchen" starts in the upper part of the screen (${Math.round(listTop)} px)`);
 
     // open sheet, back gesture closes it and stays on the page
-    await page.click('#view-jobs .page-head [data-open-sheet]'); await page.waitForTimeout(200);
+    await page.click('#jobs-list-header [data-open-sheet="job-sheet"]'); await page.waitForTimeout(200);
     ok(await sheetOpen('job-sheet') && await shown('#job-label'), `${L}: "Neu" opens the sheet`);
     ok(/alle 60 Min\..*alle Nutzer/.test(await page.textContent('#job-adv-state')), `${L}: "Erweitert" shows interval and visibility`);
     await page.goBack(); await page.waitForTimeout(400);
     ok(!(await sheetOpen('job-sheet')) && await page.evaluate(() => document.getElementById('view-jobs').classList.contains('active')), `${L}: back closes the sheet, page stays`);
 
     // Escape and backdrop
-    await page.click('#view-jobs .page-head [data-open-sheet]'); await page.waitForTimeout(150);
+    await page.click('#jobs-list-header [data-open-sheet="job-sheet"]'); await page.waitForTimeout(150);
     await page.keyboard.press('Escape'); await page.waitForTimeout(150);
     ok(!(await sheetOpen('job-sheet')), `${L}: Escape closes the sheet`);
-    await page.click('#view-jobs .page-head [data-open-sheet]'); await page.waitForTimeout(150);
+    await page.click('#jobs-list-header [data-open-sheet="job-sheet"]'); await page.waitForTimeout(150);
     await page.mouse.click(5, 5); await page.waitForTimeout(150);
     ok(!(await sheetOpen('job-sheet')), `${L}: tap on the backdrop closes the sheet`);
 
     // validation keeps the sheet open, a valid agent closes it and appears in the list
-    await page.click('#view-jobs .page-head [data-open-sheet]'); await page.waitForTimeout(150);
+    await page.click('#jobs-list-header [data-open-sheet="job-sheet"]'); await page.waitForTimeout(150);
     await page.click('#job-add-btn'); await page.waitForTimeout(150);
     ok(await sheetOpen('job-sheet') && /Bezeichnung/.test(await page.textContent('#job-error')), `${L}: missing label → error in the sheet`);
     const before = await page.locator('#jobs-list > *').count();
@@ -50,6 +50,40 @@ const { watchCsp, cspViolations } = require('../helpers/csp');
     ok(!(await sheetOpen('job-sheet')), `${L}: saving closes the sheet`);
     ok(await page.locator('#jobs-list > *').count() === before + 1, `${L}: new agent in the list`);
     ok(await page.$eval('#job-error', e => e.textContent) === '', `${L}: error cleared`);
+
+    // "Neue Suche": category, place from the suggestions, saved → card; edit + delete
+    await page.click('#view-jobs .page-head [data-open-sheet="search-sheet"]'); await page.waitForTimeout(200);
+    ok(await sheetOpen('search-sheet') && (await page.textContent('#search-sheet-title')) === 'Neue Suche', `${L}: "Neue Suche" opens its sheet`);
+    await page.click('#search-save-btn'); await page.waitForTimeout(150);
+    ok(/Ort/.test(await page.textContent('#search-error')), `${L}: no place chosen → error`);
+    await page.click('[data-cat="auto"]');
+    ok((await page.textContent('#search-price-label')) === 'Preis bis' && !(await shown('#search-rubrik-row')), `${L}: Autos: "Preis bis", no rubric choice`);
+    await page.click('[data-cat="wohnung"]');
+    ok((await page.textContent('#search-price-label')) === 'Miete bis' && await shown('#search-rubrik-row'), `${L}: Wohnungen: "Miete bis" + rubric (mieten, WG …)`);
+    await page.click('[data-cat="auto"]');
+    await page.fill('#search-place', '2819'); await page.type('#search-place', '9'); await page.waitForTimeout(700);
+    ok((await page.locator('#search-place-list li').allTextContents()).join('|') === '28199 Neustadt', `${L}: place suggestions`);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(100);
+    ok(await sheetOpen('search-sheet') && !(await shown('#search-place-list')), `${L}: Escape closes only the suggestions`);
+    await page.type('#search-place', ' '); await page.waitForTimeout(600);
+    await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await page.waitForTimeout(100);
+    ok((await page.inputValue('#search-place')) === '28199 Neustadt', `${L}: keyboard picks a suggestion`);
+    await page.fill('#search-price-max', '5000');
+    await page.click('#search-save-btn'); await page.waitForTimeout(900);
+    ok(!(await sheetOpen('search-sheet')), `${L}: saving closes the sheet`);
+    const card = page.locator('.search-card', { hasText: 'Autos · 28199 Neustadt + 20 km · bis 5.000 €' });
+    ok(await card.count() === 1, `${L}: the search is listed with a generated name`);
+    await card.locator('[data-search-edit]').click(); await page.waitForTimeout(200);
+    ok((await page.textContent('#search-sheet-title')) === 'Suche bearbeiten' && (await page.inputValue('#search-price-max')) === '5000'
+       && (await page.getAttribute('[data-cat="auto"]', 'aria-checked')) === 'true', `${L}: edit opens the sheet filled in`);
+    await page.selectOption('#search-radius', '50');
+    await page.click('.sheet-more:has(#search-name) summary'); await page.fill('#search-name', `Kleinwagen ${L}`);
+    await page.click('#search-save-btn'); await page.waitForTimeout(900);
+    ok(await page.locator('.search-card', { hasText: `Kleinwagen ${L}` }).count() === 1
+       && /\+ 50 km/.test(await page.locator('.search-card', { hasText: `Kleinwagen ${L}` }).innerText()), `${L}: changes saved (name, radius)`);
+    page.once('dialog', d => d.accept());
+    await page.locator('.search-card', { hasText: `Kleinwagen ${L}` }).locator('[data-search-delete]').click(); await page.waitForTimeout(700);
+    ok(await page.locator('.search-card').count() === 0 && await shown('#searches-empty'), `${L}: deleted`);
 
     // "Hinzufügen": empty state with a button that opens the link sheet
     await page.goto(B + '/#/suche/hinzufuegen'); await page.reload(); await page.waitForTimeout(800);

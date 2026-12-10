@@ -98,7 +98,7 @@ function showScreen(id) {
 const TAB_OF = { swipe:'swipe', rated:'rated', groups:'groups', jobs:'search', add:'search', archive:'search',
                  me:'me', profile:'me', account:'me', notify:'me', admin:'me' };
 const SEARCH_VIEWS = ['jobs', 'add', 'archive'];
-const SEARCH_LABELS = { jobs: 'Agenten', add: 'Hinzufügen', archive: 'Archiv' };
+const SEARCH_LABELS = { jobs: 'Suchen', add: 'Hinzufügen', archive: 'Archiv' };
 
 // Navigation (history, back button, deep links) lives in nav.js; this only paints a page.
 function showView(name) { nav.show(name); }
@@ -147,7 +147,7 @@ document.querySelectorAll('.tab-nav[data-tab]').forEach(btn =>
 );
 $id('account-btn').addEventListener('click', () => showView('me'));
 
-// Tabs inside "Suche": Agenten · Hinzufügen · Archiv
+// Tabs inside "Suche": Suchen · Hinzufügen · Archiv
 document.querySelectorAll('[data-subtabs]').forEach(el => {
   el.setAttribute('role', 'tablist');
   el.innerHTML = SEARCH_VIEWS.map(v =>
@@ -1575,6 +1575,7 @@ document.addEventListener('click', e => {
   const opener = e.target.closest('[data-open-sheet]');
   if (opener) {
     if (opener.dataset.sheetView) showView(opener.dataset.sheetView);   // z. B. vom leeren Swipe-Stapel aus
+    if (opener.dataset.openSheet === 'search-sheet') searchForm.reset();
     return sheets.open(opener.dataset.openSheet);
   }
   const closer = e.target.closest('[data-close-sheet]');
@@ -2006,21 +2007,211 @@ document.querySelectorAll('.modal').forEach(m =>
 //  JOBS (Suchagenten)
 // ══════════════════════════════════════════════════════════
 async function loadJobs() {
+  loadSearches();
   const d = await api('/api/jobs');
   populateJobGroupSelect();
   renderJobs(d.jobs || []);
 }
 
 function renderJobs(jobs) {
-  const list   = $id('jobs-list');
-  const empty  = $id('jobs-empty');
-  const header = $id('jobs-list-header');
+  const list = $id('jobs-list');
   list.innerHTML = '';
-  if (!jobs.length) { empty.style.display=''; header.style.display='none'; return; }
-  empty.style.display = 'none';
-  header.style.display = 'flex';
+  $id('jobs-empty').style.display = jobs.length ? 'none' : '';
+  $id('reset-all-jobs-btn').style.display = jobs.length ? '' : 'none';
   jobs.forEach(job => list.appendChild(buildJobCard(job)));
 }
+
+// ══════════════════════════════════════════════════════════
+//  MEINE SUCHEN (gespeicherte Suchen → Suchagenten legt der Server an)
+// ══════════════════════════════════════════════════════════
+const fmtEuro = n => `${Number(n).toLocaleString('de-DE')} €`;
+function searchSummary(ss) {
+  const c = Cat.CATEGORIES[ss.category];
+  const r = Cat.rubrikOf(ss.category, ss.rubrik);
+  const what = c && c.rubriken.length > 1 ? r.label : (c ? c.label : ss.category);
+  const where = `${ss.place_label}${ss.radius_km ? ` + ${ss.radius_km} km` : ''}`;
+  const price = ss.price_min && ss.price_max ? `${fmtEuro(ss.price_min)} – ${fmtEuro(ss.price_max)}`
+    : ss.price_max ? `bis ${fmtEuro(ss.price_max)}` : ss.price_min ? `ab ${fmtEuro(ss.price_min)}` : '';
+  return [what, where, price].filter(Boolean).join(' · ');
+}
+function agoText(sqlDate) {
+  if (!sqlDate) return 'noch nicht gelaufen';
+  const min = Math.max(0, Math.round((Date.now() - new Date(sqlDate + 'Z').getTime()) / 60000));
+  return min < 1 ? 'gerade eben' : min < 60 ? `vor ${min} Min.` : min < 1440 ? `vor ${Math.round(min / 60)} Std.` : `vor ${Math.round(min / 1440)} Tagen`;
+}
+function buildSearchCard(ss) {
+  const c = Cat.CATEGORIES[ss.category] || {};
+  const err = ss.jobs.find(j => j.last_error);
+  const last = ss.jobs.map(j => j.last_run).filter(Boolean).sort().pop();
+  const vis = ss.visibility === 'global' ? 'Alle Nutzer' : ss.visibility === 'group' ? 'Gruppe' : '';
+  const el = document.createElement('div');
+  el.className = 'search-card';
+  el.dataset.id = ss.id;
+  el.innerHTML = `
+    <span class="search-tile i" data-icon="${esc(c.icon || 'grid')}"></span>
+    <div class="search-main">
+      <div class="search-name">${esc(ss.name)}</div>
+      ${ss.name === searchSummary(ss) ? '' : `<div class="search-sub">${esc(searchSummary(ss))}</div>`}
+      <div class="search-status">
+        <span>${ss.found} Treffer</span><span>· ${esc(agoText(last))}</span>
+        ${vis ? `<span class="search-chip">${esc(vis)}</span>` : ''}
+        ${ss.mine ? '' : `<span class="search-chip">von ${esc(ss.owner_name || '?')}</span>`}
+      </div>
+      ${err ? `<div class="job-error">${icon('alert', 'sm')}<span>${esc(err.last_error)}</span></div>` : ''}
+    </div>
+    ${ss.mine ? `<div class="search-actions">
+      <button type="button" class="icon-btn" data-search-edit aria-label="Suche bearbeiten" title="Bearbeiten">${icon('sliders')}</button>
+      <button type="button" class="icon-btn" data-search-delete aria-label="Suche löschen" title="Löschen">${icon('trash')}</button>
+    </div>` : ''}`;
+  hydrateIcons(el);
+  el.querySelector('[data-search-edit]')?.addEventListener('click', () => { searchForm.fill(ss); sheets.open('search-sheet'); });
+  el.querySelector('[data-search-delete]')?.addEventListener('click', async () => {
+    if (!confirm(`Suche „${ss.name}“ löschen?\n\nIhre Suchagenten werden entfernt, wenn sie sonst niemand nutzt. Bereits bewertete Inserate bleiben in „Bewertet“.`)) return;
+    const r = await api(`/api/searches/${ss.id}`, { method: 'DELETE' });
+    if (r.error) return toast('❌ ' + r.error);
+    toast('🗑️ Suche gelöscht');
+    state.swipeQueue = [];
+    loadSearches(); window.renderAccountMeta?.(true);
+  });
+  return el;
+}
+async function loadSearches() {
+  const d = await api('/api/searches');
+  const list = $id('searches-list');
+  list.innerHTML = '';
+  const items = d.searches || [];
+  $id('searches-empty').style.display = items.length ? 'none' : '';
+  items.forEach(ss => list.appendChild(buildSearchCard(ss)));
+}
+
+// Formular im Sheet "Neue Suche" / "Suche bearbeiten"
+const searchForm = {
+  editingId: null, category: 'wohnung', place: null, _t: null, _seq: 0, _active: -1, _items: [],
+  reset() {
+    this.fill({ category: 'wohnung', rubrik: null, place_id: null, place_label: '', radius_km: 20, price_min: null, price_max: null,
+                name: '', visibility: 'private', visibility_id: null });
+    this.editingId = null;
+    $id('search-sheet-title').textContent = 'Neue Suche';
+    $id('search-save-btn').textContent = 'Suche starten';
+  },
+  fill(ss) {
+    this.editingId = ss.id || null;
+    $id('search-sheet-title').textContent = 'Suche bearbeiten';
+    $id('search-save-btn').textContent = 'Speichern';
+    this.setCategory(ss.category, ss.rubrik);
+    this.place = ss.place_id ? { id: ss.place_id, label: ss.place_label } : null;
+    $id('search-place').value = ss.place_label || '';
+    $id('search-radius').value = String(ss.radius_km ?? 20);
+    $id('search-price-max').value = ss.price_max ?? '';
+    $id('search-price-min').value = ss.price_min ?? '';
+    $id('search-name').value = ss.id && ss.name !== undefined ? ss.name : '';
+    const grp = $id('search-visibility-group');
+    while (grp.options.length > 1) grp.remove(1);
+    state.groups.forEach(g => grp.add(new Option(g.name, g.id)));
+    $id('search-visibility').value = ss.visibility || 'private';
+    grp.value = ss.visibility_id || '';
+    $id('search-visibility-group-row').style.display = ss.visibility === 'group' ? '' : 'none';
+    this.closeList(); this.updateState();
+    clr('search-error');
+  },
+  setCategory(key, rubrik) {
+    this.category = Cat.CATEGORIES[key] ? key : 'wohnung';
+    const box = $id('search-cats');
+    box.innerHTML = Object.entries(Cat.CATEGORIES).map(([k, c]) =>
+      `<button type="button" role="radio" class="cat-chip" data-cat="${k}" aria-checked="${k === this.category}">${icon(c.icon, 'sm')}${esc(c.label)}</button>`).join('');
+    const c = Cat.CATEGORIES[this.category];
+    const sel = $id('search-rubrik');
+    sel.innerHTML = c.rubriken.map(r => `<option value="${esc(r.key)}">${esc(r.label)}</option>`).join('');
+    sel.value = Cat.rubrikOf(this.category, rubrik).key;
+    $id('search-rubrik-row').style.display = c.rubriken.length > 1 ? '' : 'none';
+    $id('search-price-label').textContent = `${c.priceLabel || 'Preis'} bis`;
+    $id('search-price-min-label').textContent = `${c.priceLabel || 'Preis'} ab`;
+    this.updateState();
+  },
+  updateState() {
+    const v = $id('search-visibility').value;
+    const pmin = $id('search-price-min').value.trim();
+    $id('search-adv-state').textContent = `· ${v === 'global' ? 'alle Nutzer' : v === 'group' ? 'eine Gruppe' : 'nur ich'}${pmin ? ` · ab ${pmin} €` : ''}`;
+  },
+  // Ortsvorschläge
+  async suggest(q) {
+    const seq = ++this._seq;
+    if (q.trim().length < 2) return this.closeList();
+    const d = await api(`/api/places?q=${encodeURIComponent(q.trim())}`);
+    if (seq !== this._seq) return;                                   // eine neuere Eingabe ist schon unterwegs
+    this._items = d.places || [];
+    const ul = $id('search-place-list');
+    ul.innerHTML = this._items.length
+      ? this._items.map((p, i) => `<li role="option" id="place-opt-${i}" data-i="${i}" aria-selected="false">${esc(p.label)}</li>`).join('')
+      : `<li class="place-none">${esc(d.error || 'Kein Ort gefunden')}</li>`;
+    ul.hidden = false; this._active = -1;
+    $id('search-place').setAttribute('aria-expanded', 'true');
+  },
+  choose(i) {
+    const p = this._items[i];
+    if (!p) return;
+    this.place = p;
+    $id('search-place').value = p.label;
+    this.closeList();
+  },
+  closeList() {
+    $id('search-place-list').hidden = true; this._active = -1;
+    $id('search-place').setAttribute('aria-expanded', 'false');
+    $id('search-place').removeAttribute('aria-activedescendant');
+  },
+  move(d) {
+    const opts = [...$id('search-place-list').querySelectorAll('[role=option]')];
+    if (!opts.length) return;
+    this._active = (this._active + d + opts.length) % opts.length;
+    opts.forEach((o, i) => o.setAttribute('aria-selected', i === this._active ? 'true' : 'false'));
+    $id('search-place').setAttribute('aria-activedescendant', opts[this._active].id);
+  },
+  async save() {
+    clr('search-error');
+    if (!this.place) return setErr('search-error', 'Bitte einen Ort aus der Liste wählen');
+    const body = {
+      category: this.category, rubrik: $id('search-rubrik').value,
+      place_id: this.place.id, place_label: this.place.label, radius_km: Number($id('search-radius').value),
+      price_min: $id('search-price-min').value.trim(), price_max: $id('search-price-max').value.trim(),
+      name: $id('search-name').value.trim(), visibility: $id('search-visibility').value,
+      visibility_id: $id('search-visibility-group').value || null,
+    };
+    const btn = $id('search-save-btn'); btn.disabled = true;
+    const r = await api(this.editingId ? `/api/searches/${this.editingId}` : '/api/searches',
+                        { method: this.editingId ? 'PATCH' : 'POST', body });
+    btn.disabled = false;
+    if (r.error) return setErr('search-error', r.error);
+    sheets.close('search-sheet');
+    toast(this.editingId ? '✅ Suche gespeichert' : '🔎 Suche gestartet – erste Treffer kommen gleich');
+    state.swipeQueue = [];
+    loadSearches(); window.renderAccountMeta?.(true);
+    setTimeout(loadSearches, 5000);
+  },
+};
+$id('search-cats').addEventListener('click', e => { const b = e.target.closest('[data-cat]'); if (b) searchForm.setCategory(b.dataset.cat); });
+$id('search-place').addEventListener('input', e => {
+  searchForm.place = null;                                           // erst gültig, wenn ein Vorschlag gewählt ist
+  clearTimeout(searchForm._t);
+  searchForm._t = setTimeout(() => searchForm.suggest(e.target.value), 250);
+});
+$id('search-place').addEventListener('keydown', e => {
+  const open = !$id('search-place-list').hidden;
+  if (e.key === 'ArrowDown' && open) { e.preventDefault(); searchForm.move(1); }
+  else if (e.key === 'ArrowUp' && open) { e.preventDefault(); searchForm.move(-1); }
+  else if (e.key === 'Enter' && open) { e.preventDefault(); searchForm.choose(searchForm._active >= 0 ? searchForm._active : 0); }
+  else if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); searchForm.closeList(); }
+});
+$id('search-place').addEventListener('blur', () => setTimeout(() => searchForm.closeList(), 150));
+$id('search-place-list').addEventListener('mousedown', e => {
+  const li = e.target.closest('[data-i]');
+  if (li) { e.preventDefault(); searchForm.choose(Number(li.dataset.i)); }
+});
+['search-visibility', 'search-price-min'].forEach(id => $id(id).addEventListener('input', () => searchForm.updateState()));
+$id('search-visibility').addEventListener('change', () => {
+  $id('search-visibility-group-row').style.display = $id('search-visibility').value === 'group' ? '' : 'none';
+  searchForm.updateState();
+});
+$id('search-save-btn').addEventListener('click', () => searchForm.save());
 
 $id('reset-all-jobs-btn').addEventListener('click', async () => {
   const confirmed = confirm(

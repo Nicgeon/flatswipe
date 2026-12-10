@@ -26,7 +26,7 @@ const B=BASE;
     }
     // Suche: three segments, tab stays highlighted
     await page.click('.tab-nav[data-tab="search"]'); await page.waitForTimeout(300);
-    ok((await page.locator('#view-jobs [data-subtabs] button').allTextContents()).map(x=>x.replace(/\d+$/,'')).join('|')==='Agenten|Hinzufügen|Archiv',`${L}: Suche segments`);
+    ok((await page.locator('#view-jobs [data-subtabs] button').allTextContents()).map(x=>x.replace(/\d+$/,'')).join('|')==='Suchen|Hinzufügen|Archiv',`${L}: Suche segments`);
     for (const [seg,v] of [['add','view-add'],['archive','view-archive'],['jobs','view-jobs']]) {
       await page.click(`.view.active [data-subtabs] [data-goto="${seg}"]`); await page.waitForTimeout(350);
       ok(await vis('#'+v)&&await act()==='search'&&await page.evaluate(()=>document.querySelector('.view.active [data-subtabs] .on')?.dataset.goto)===seg,`${L}: segment ${seg}`);
