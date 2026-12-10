@@ -1224,6 +1224,17 @@ app.post('/api/groups/:id/profile/preview', requireAuth, (req, res) => {
              missingProfiles: col.missing, unknownPlaceholders: [], completeness: P.completenessGroup(gp) });
 });
 
+// Anfrage zu einem Inserat außer Wohnungen (Auto, Fahrrad …): Verfügbarkeit, Besichtigung, Termin
+function itemInquiry(listing, formal, name) {
+  const m = Categories.categoryOf(listing).message || {};
+  const title = P.cleanListingTitle(listing.title || '') || 'Ihr Angebot';
+  return formal
+    ? `Guten Tag,\n\nich interessiere mich für Ihr Angebot „${title}“. Ist ${m.thing || 'es'} noch zu haben?\n\n`
+      + `${m.visit || 'Gern würde ich es mir ansehen.'} Wann würde es Ihnen passen?\n\nViele Grüße${name ? `\n${name}` : ''}`
+    : `Hallo,\n\nich interessiere mich für dein Angebot „${title}“. Ist ${m.thing || 'es'} noch zu haben?\n\n`
+      + `${m.visitDu || m.visit || 'Gern würde ich es mir ansehen.'} Wann passt es dir?\n\nViele Grüße${name ? `\n${name}` : ''}`;
+}
+
 app.post('/api/message/generate', requireAuth, async (req, res) => {
   const { listingId, groupId, mode, tone } = req.body || {};
   const listing = dbGet('SELECT * FROM listings WHERE id=?', [listingId]);
@@ -1235,6 +1246,13 @@ app.post('/api/message/generate', requireAuth, async (req, res) => {
   // Privacy: "In Nachricht" settings plus this message's Bausteine decide which fields
   // reach the text (guided, template and AI).
   const requester = getProfile(req.session.userId);
+  // Autos & Co.: kurze Anfrage an den Verkäufer, ohne Bewerber-Profil
+  if ((listing.category || 'wohnung') !== 'wohnung') {
+    const formalItem = tone === 'formal' ? true : tone === 'informal' ? false : !!requester.formal;
+    const me = dbGet('SELECT username FROM users WHERE id=?', [req.session.userId]);
+    return res.json({ message: itemInquiry(listing, formalItem, (requester.display_name || '').trim() || me?.username || ''),
+                      missingProfiles: [], unknownPlaceholders: [] });
+  }
   const blocks = cleanBlocks(req.body.blocks);
   let profiles, members = null, missingProfiles = [];
   if (groupId) {
@@ -2397,9 +2415,9 @@ app.post('/api/searches', requireAuth, (req, res) => {
   if (!checkSearchGroup(value, uid)) return res.status(403).json({ error: 'Nicht Mitglied dieser Gruppe' });
   if (dbGet('SELECT COUNT(*) AS n FROM saved_searches WHERE owner_id=?', [uid]).n >= 20)
     return res.status(400).json({ error: 'Höchstens 20 gespeicherte Suchen je Konto' });
-  const r = dbRun(`INSERT INTO saved_searches (owner_id,name,category,rubrik,place_id,place_label,radius_km,price_min,price_max,visibility,visibility_id)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-    [uid, value.name, value.category, value.rubrik, value.place_id, value.place_label, value.radius_km, value.price_min, value.price_max, value.visibility, value.visibility_id]);
+  const r = dbRun(`INSERT INTO saved_searches (owner_id,name,category,rubrik,place_id,place_label,radius_km,price_min,price_max,filters_json,visibility,visibility_id)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [uid, value.name, value.category, value.rubrik, value.place_id, value.place_label, value.radius_km, value.price_min, value.price_max, value.filters_json, value.visibility, value.visibility_id]);
   const search = dbGet('SELECT * FROM saved_searches WHERE id=?', [r.lastInsertRowid]);
   const created = syncSearch(search);
   saveDb();
@@ -2415,9 +2433,9 @@ app.patch('/api/searches/:id', requireAuth, (req, res) => {
   const { value, error } = Searches.normalize(req.body);
   if (error) return res.status(400).json({ error });
   if (!checkSearchGroup(value, uid)) return res.status(403).json({ error: 'Nicht Mitglied dieser Gruppe' });
-  dbRun(`UPDATE saved_searches SET name=?,category=?,rubrik=?,place_id=?,place_label=?,radius_km=?,price_min=?,price_max=?,visibility=?,visibility_id=?,
+  dbRun(`UPDATE saved_searches SET name=?,category=?,rubrik=?,place_id=?,place_label=?,radius_km=?,price_min=?,price_max=?,filters_json=?,visibility=?,visibility_id=?,
          updated_at=CURRENT_TIMESTAMP WHERE id=?`,
-    [value.name, value.category, value.rubrik, value.place_id, value.place_label, value.radius_km, value.price_min, value.price_max, value.visibility, value.visibility_id, old.id]);
+    [value.name, value.category, value.rubrik, value.place_id, value.place_label, value.radius_km, value.price_min, value.price_max, value.filters_json, value.visibility, value.visibility_id, old.id]);
   const search = dbGet('SELECT * FROM saved_searches WHERE id=?', [old.id]);
   const created = syncSearch(search);
   saveDb();

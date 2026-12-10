@@ -41,6 +41,14 @@ const waitFor = async (fn, n = 50) => { for (let i = 0; i < n; i++) { const v = 
   ok(!titlesC.includes('Golf 7 aus der Suche'), 'someone without the search does not (searches are private by default)');
   ok(((await A('GET', '/api/listings/swipe')).listings || []).find(l => l.title === 'Golf 7 aus der Suche').category === 'auto', 'hits get the search\'s category');
 
+  // car filters become Kleinanzeigen facets in the URL
+  r = await A('POST', '/api/searches', { category: 'auto', place_id: 1, place_label: 'Bremen', radius_km: 50, filters: { km_max: '150.000', ez_min: '2015', fuel: 'diesel' } });
+  const fj = (await A('GET', '/api/jobs?managed=1')).jobs.find(j => j.id === r.search.jobs[0].id);
+  ok(fj && fj.search_url === 'https://www.kleinanzeigen.de/s-autos/bremen/c216l1r50+autos.km_i:,150000+autos.ez_i:2015,+autos.fuel_s:diesel', 'filters in the URL: ' + fj?.search_url);
+  ok(JSON.parse(r.search.filters_json).km_max === 150000, 'filters stored as numbers');
+  ok((await A('POST', '/api/searches', { category: 'auto', place_id: 1, place_label: 'Bremen', filters: { fuel: 'kerosin' } })).error, 'unknown filter value → error');
+  await A('DELETE', `/api/searches/${r.search.id}`);
+
   // validation
   r = await A('POST', '/api/searches', { category: 'auto', place_label: 'Bremen' });
   ok(r._status === 400 && /Ort/.test(r.error), 'no place id → error: ' + r.error);

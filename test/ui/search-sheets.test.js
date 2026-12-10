@@ -61,6 +61,8 @@ const { watchCsp, cspViolations } = require('../helpers/csp');
     await page.click('[data-cat="wohnung"]');
     ok((await page.textContent('#search-price-label')) === 'Miete bis' && await shown('#search-rubrik-row'), `${L}: Wohnungen: "Miete bis" + rubric (mieten, WG …)`);
     await page.click('[data-cat="auto"]');
+    ok(await page.isVisible('#sf-km_max') && await page.isVisible('#sf-fuel'), `${L}: Autos: km / first registration / fuel filters`);
+    await page.fill('#sf-km_max', '150000'); await page.selectOption('#sf-fuel', 'diesel');
     await page.fill('#search-place', '2819'); await page.type('#search-place', '9'); await page.waitForTimeout(700);
     ok((await page.locator('#search-place-list li').allTextContents()).join('|') === '28199 Neustadt', `${L}: place suggestions`);
     await page.keyboard.press('Escape'); await page.waitForTimeout(100);
@@ -72,9 +74,10 @@ const { watchCsp, cspViolations } = require('../helpers/csp');
     await page.click('#search-save-btn'); await page.waitForTimeout(900);
     ok(!(await sheetOpen('search-sheet')), `${L}: saving closes the sheet`);
     const card = page.locator('.search-card', { hasText: 'Autos · 28199 Neustadt + 20 km · bis 5.000 €' });
-    ok(await card.count() === 1, `${L}: the search is listed with a generated name`);
+    ok(await card.count() === 1 && /bis 150\.000 km · Diesel/.test(await card.innerText()), `${L}: the search is listed with a generated name and its filters`);
     await card.locator('[data-search-edit]').click(); await page.waitForTimeout(200);
     ok((await page.textContent('#search-sheet-title')) === 'Suche bearbeiten' && (await page.inputValue('#search-price-max')) === '5000'
+       && (await page.inputValue('#sf-km_max')) === '150000' && (await page.inputValue('#sf-fuel')) === 'diesel'
        && (await page.getAttribute('[data-cat="auto"]', 'aria-checked')) === 'true', `${L}: edit opens the sheet filled in`);
     await page.selectOption('#search-radius', '50');
     await page.click('.sheet-more:has(#search-name) summary'); await page.fill('#search-name', `Kleinwagen ${L}`);

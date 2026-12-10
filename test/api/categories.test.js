@@ -37,6 +37,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const onlyCars = await A('GET', '/api/listings/swipe?category=auto');
   ok(onlyCars.listings.length === 2 && onlyCars.listings.every(l => l.category === 'auto') && onlyCars.counts.wohnung === 1, '?category=auto → only cars, counts still for all');
   ok((await A('GET', '/api/listings/swipe?category=quatsch')).listings.length === 3, 'unknown category → no filter');
+  const msg = await A('POST', '/api/message/generate', { listingId: car.id, mode: 'guided', tone: 'formal' });
+  ok(/Ihr Angebot „VW Golf 7 1\.4 TSI“/.test(msg.message) && /Probefahrt/.test(msg.message) && /Cara$/.test(msg.message) && !/Wohnung|Miete|Einzug/.test(msg.message),
+     'car: short inquiry to the seller (no flat application): ' + JSON.stringify(msg.message));
+  const du = await A('POST', '/api/message/generate', { listingId: car.id, mode: 'guided', tone: 'informal' });
+  ok(/^Hallo,/.test(du.message) && /dein Angebot/.test(du.message) && /Wann passt es dir\?/.test(du.message), 'informal variant');
+  const flatMsg = await A('POST', '/api/message/generate', { listingId: flats[0].id, mode: 'guided' });
+  ok(!/Probefahrt/.test(flatMsg.message || ''), 'flats keep the application text');
   const detail = (await A('GET', `/api/listings/${car.id}`)).listing;
   ok(detail.category === 'auto' && detail.attrs_json.includes('kilometerstand'), 'detail endpoint returns category and attrs');
   console.log(fails ? `${fails} FAILS` : 'all ok');

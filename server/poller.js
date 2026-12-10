@@ -169,7 +169,7 @@ function kleinanzeigenCategoryId(url) {
   const ad = p.match(/^\/s-anzeige\/.*\/\d+-(\d+)-\d+$/);
   if (ad) return Number(ad[1]);
   // letzter Abschnitt z. B. "c216l1r20" oder mit Stichwort-Teil "k0c203l1"
-  const search = p.match(/\/(?:k\d+)?c(\d+)(?:l\d+)?(?:r\d+)?$/);
+  const search = p.match(/\/(?:k\d+)?c(\d+)(?:l\d+)?(?:r\d+)?(?:\+[^/]*)?$/);   // + Merkmal-Filter ("+autos.km_i:,150000")
   return search ? Number(search[1]) : null;
 }
 function detectCategory(url) {

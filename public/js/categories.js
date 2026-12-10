@@ -13,6 +13,9 @@
  *            docs/kleinanzeigen-suche.md); alles ohne Zuordnung ist „Sonstiges“
  *   rubriken Was man in einer gespeicherten Suche wählen kann: Kleinanzeigen-Rubrik (Slug + ID),
  *            die erste ist die Vorgabe. priceLabel: Beschriftung der Preisgrenze.
+ *   filters  Zusätzliche Filter einer gespeicherten Suche, als Kleinanzeigen-Merkmal an die URL
+ *            gehängt ("+autos.km_i:,150000"): number mit side min/max, oder select mit Werten.
+ *   message  Anfrage für "Nachricht vorbereiten" (nur Wohnungen nutzen das Bewerber-Profil)
  *
  * Ein Feldschlüssel ist eine Spalte von `listings` (Wohnungen haben eigene Spalten) oder
  * `attr:<name>` für die Zusatzangaben in `listings.attrs_json` (alle anderen Kategorien).
@@ -52,6 +55,14 @@
       kleinanzeigen: [216],
       priceLabel: 'Preis',
       rubriken: [{ key: 'autos', label: 'Autos', slug: 's-autos', id: 216 }],
+      filters: [
+        { key: 'km_max', label: 'Kilometer bis', type: 'number', facet: 'autos.km_i', side: 'max', max: 1000000, unit: 'km' },
+        { key: 'ez_min', label: 'Erstzulassung ab', type: 'number', facet: 'autos.ez_i', side: 'min', min: 1950, max: 2100, placeholder: 'Jahr' },
+        { key: 'fuel', label: 'Kraftstoff', type: 'select', facet: 'autos.fuel_s',
+          options: [['benzin', 'Benzin'], ['diesel', 'Diesel'], ['elektro', 'Elektro'], ['hybrid', 'Hybrid'], ['lpg', 'Autogas (LPG)'], ['cng', 'Erdgas (CNG)']] },
+      ],
+      message: { thing: 'das Auto', visit: 'Gern würde ich es mir ansehen und eine kurze Probefahrt machen.',
+                 visitDu: 'Gern würde ich es mir ansehen und eine kurze Probefahrt machen.' },
     },
     sonstiges: {
       label: 'Sonstiges', one: 'Inserat', icon: 'grid',
@@ -61,6 +72,7 @@
       details: [['Zustand', 'attr:zustand'], ['Versand', 'attr:versand']],
       changes: { title: 'Titel', price: 'Preis' },
       priceLabel: 'Preis',
+      message: { thing: 'den Artikel', visit: 'Gern würde ich ihn mir ansehen bzw. abholen.', visitDu: 'Gern würde ich ihn mir ansehen bzw. abholen.' },
       rubriken: [
         { key: 'fahrraeder',  label: 'Fahrräder & Zubehör',      slug: 's-fahrraeder',             id: 217 },
         { key: 'motorraeder', label: 'Motorräder & Roller',      slug: 's-motorraeder-roller',     id: 305 },
@@ -146,7 +158,37 @@
     return r.find(x => x.key === key) || r[0] || null;
   };
 
-  const api = { CATEGORIES, DEFAULT, categoryOf, isCategory, attrs, value, priceParts, priceNumber, facts, lists, changeLabel, fromKleinanzeigen, rubrikOf };
+  // Filter einer gespeicherten Suche prüfen: { value } oder { error } (unbekannte Schlüssel fallen weg)
+  function cleanFilters(category, raw) {
+    const defs = (CATEGORIES[category] || {}).filters || [];
+    const out = {};
+    for (const f of defs) {
+      const v = raw && raw[f.key];
+      if (v === '' || v == null) continue;
+      if (f.type === 'select') {
+        if (!f.options.some(([k]) => k === v)) return { error: `Ungültige Auswahl bei „${f.label}“` };
+        out[f.key] = v;
+      } else {
+        const n = Number(String(v).replace(/[.\s]/g, ''));
+        if (!Number.isInteger(n) || n < (f.min || 0) || n > (f.max || 1e9)) return { error: `Ungültiger Wert bei „${f.label}“` };
+        out[f.key] = n;
+      }
+    }
+    return { value: out };
+  }
+  // Kurztext der Filter: "bis 150.000 km · ab EZ 2015 · Diesel"
+  function filterSummary(category, filters) {
+    const defs = (CATEGORIES[category] || {}).filters || [];
+    const f = filters || {};
+    return defs.filter(d => f[d.key] != null && f[d.key] !== '').map(d => {
+      if (d.type === 'select') return (d.options.find(([k]) => k === f[d.key]) || [, f[d.key]])[1];
+      if (d.key === 'ez_min') return `ab Baujahr ${f[d.key]}`;
+      const n = Number(f[d.key]).toLocaleString('de-DE');
+      return `${d.side === 'max' ? 'bis' : 'ab'} ${n}${d.unit ? ' ' + d.unit : ''}`;
+    }).join(' · ');
+  }
+
+  const api = { CATEGORIES, DEFAULT, categoryOf, isCategory, attrs, value, priceParts, priceNumber, facts, lists, changeLabel, fromKleinanzeigen, rubrikOf, cleanFilters, filterSummary };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Categories = api;
 })(typeof window !== 'undefined' ? window : this);

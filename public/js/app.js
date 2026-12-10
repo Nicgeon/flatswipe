@@ -2067,7 +2067,9 @@ function searchSummary(ss) {
   const where = `${ss.place_label}${ss.radius_km ? ` + ${ss.radius_km} km` : ''}`;
   const price = ss.price_min && ss.price_max ? `${fmtEuro(ss.price_min)} – ${fmtEuro(ss.price_max)}`
     : ss.price_max ? `bis ${fmtEuro(ss.price_max)}` : ss.price_min ? `ab ${fmtEuro(ss.price_min)}` : '';
-  return [what, where, price].filter(Boolean).join(' · ');
+  let filters = {};
+  try { filters = JSON.parse(ss.filters_json || '{}') || {}; } catch (_) {}
+  return [what, where, price, Cat.filterSummary(ss.category, filters)].filter(Boolean).join(' · ');
 }
 function agoText(sqlDate) {
   if (!sqlDate) return 'noch nicht gelaufen';
@@ -2139,6 +2141,9 @@ const searchForm = {
     $id('search-place').value = ss.place_label || '';
     $id('search-radius').value = String(ss.radius_km ?? 20);
     $id('search-price-max').value = ss.price_max ?? '';
+    let filters = {};
+    try { filters = JSON.parse(ss.filters_json || '{}') || {}; } catch (_) {}
+    this.renderFilters(filters);
     $id('search-price-min').value = ss.price_min ?? '';
     $id('search-name').value = ss.id && ss.name !== undefined ? ss.name : '';
     const grp = $id('search-visibility-group');
@@ -2160,9 +2165,25 @@ const searchForm = {
     sel.innerHTML = c.rubriken.map(r => `<option value="${esc(r.key)}">${esc(r.label)}</option>`).join('');
     sel.value = Cat.rubrikOf(this.category, rubrik).key;
     $id('search-rubrik-row').style.display = c.rubriken.length > 1 ? '' : 'none';
+    this.renderFilters({});
     $id('search-price-label').textContent = `${c.priceLabel || 'Preis'} bis`;
     $id('search-price-min-label').textContent = `${c.priceLabel || 'Preis'} ab`;
     this.updateState();
+  },
+  // Zusatzfilter der Kategorie (bei Autos: Kilometer, Erstzulassung, Kraftstoff)
+  renderFilters(values) {
+    const defs = Cat.CATEGORIES[this.category].filters || [];
+    const box = $id('search-filters');
+    box.hidden = !defs.length;
+    box.innerHTML = defs.map(f => `<div class="field-group"><label for="sf-${f.key}">${esc(f.label)}</label>${f.type === 'select'
+      ? `<select id="sf-${f.key}" data-filter="${f.key}"><option value="">egal</option>${f.options.map(([k, l]) =>
+          `<option value="${esc(k)}"${values[f.key] === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`
+      : `<input type="text" id="sf-${f.key}" data-filter="${f.key}" inputmode="numeric" maxlength="9" placeholder="${esc(f.placeholder || 'egal')}" value="${values[f.key] ?? ''}">`}</div>`).join('');
+  },
+  filterValues() {
+    const out = {};
+    $id('search-filters').querySelectorAll('[data-filter]').forEach(el => { if (el.value.trim()) out[el.dataset.filter] = el.value.trim(); });
+    return out;
   },
   updateState() {
     const v = $id('search-visibility').value;
@@ -2211,6 +2232,7 @@ const searchForm = {
       price_min: $id('search-price-min').value.trim(), price_max: $id('search-price-max').value.trim(),
       name: $id('search-name').value.trim(), visibility: $id('search-visibility').value,
       visibility_id: $id('search-visibility-group').value || null,
+      filters: this.filterValues(),
     };
     const btn = $id('search-save-btn'); btn.disabled = true;
     const r = await api(this.editingId ? `/api/searches/${this.editingId}` : '/api/searches',

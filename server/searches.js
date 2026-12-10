@@ -20,15 +20,21 @@ function placeSlug(label) {
   return s.slice(0, 60) || 'ort';
 }
 
+const parseFilters = j => { try { const o = typeof j === 'string' ? JSON.parse(j || '{}') : (j || {}); return o && typeof o === 'object' ? o : {}; } catch (_) { return {}; } };
+
 // Such-URLs einer gespeicherten Suche: [{ platform, url }]
 function buildUrls(s) {
   const r = Categories.rubrikOf(s.category, s.rubrik);
   if (!r || !s.place_id) return [];
   const price = (s.price_min || s.price_max) ? `preis:${s.price_min || ''}:${s.price_max || ''}/` : '';
   const radius = s.radius_km ? `r${s.radius_km}` : '';
+  // Merkmal-Filter hängen mit "+" am Kategorie-Abschnitt: +autos.km_i:,150000 / +autos.ez_i:2015, / +autos.fuel_s:diesel
+  const filters = parseFilters(s.filters_json);
+  const facets = ((Categories.CATEGORIES[s.category] || {}).filters || []).filter(f => filters[f.key] != null).map(f =>
+    f.type === 'select' ? `+${f.facet}:${filters[f.key]}` : `+${f.facet}:${f.side === 'min' ? `${filters[f.key]},` : `,${filters[f.key]}`}`).join('');
   return [{
     platform: 'kleinanzeigen',
-    url: `https://www.kleinanzeigen.de/${r.slug}/${placeSlug(s.place_label)}/${price}c${r.id}l${s.place_id}${radius}`,
+    url: `https://www.kleinanzeigen.de/${r.slug}/${placeSlug(s.place_label)}/${price}c${r.id}l${s.place_id}${radius}${facets}`,
   }];
 }
 
@@ -71,9 +77,12 @@ function normalize(b) {
   const visibility = ['private', 'group', 'global'].includes(b.visibility) ? b.visibility : 'private';
   const visibilityId = visibility === 'group' ? (parseInt(b.visibility_id) || null) : null;
   if (visibility === 'group' && !visibilityId) return { error: 'Bitte eine Gruppe wählen' };
+  const filters = Categories.cleanFilters(category, b.filters);
+  if (filters.error) return { error: filters.error };
   const value = {
     category, rubrik: rubrik.key, place_id: placeId, place_label: placeLabel, radius_km: radius,
     price_min: pMin.v, price_max: pMax.v, visibility, visibility_id: visibilityId,
+    filters_json: JSON.stringify(filters.value),
   };
   const name = typeof b.name === 'string' ? b.name.trim() : '';
   if (name.length > 100) return { error: 'Name ist zu lang (höchstens 100 Zeichen)' };
@@ -81,4 +90,4 @@ function normalize(b) {
   return { value };
 }
 
-module.exports = { RADII, buildUrls, normalize, autoName, placeSlug };
+module.exports = { RADII, buildUrls, normalize, autoName, placeSlug, parseFilters };

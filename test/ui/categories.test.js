@@ -55,6 +55,11 @@ const { watchCsp, cspViolations } = require('../helpers/csp');
     ok(/85\.000 km/.test(meta) && /EZ 03\/2018/.test(meta), `${L}: detail chips`);
     ok(/Kraftstoff/.test(costs) && /Benzin/.test(costs) && !/Kosten|Kaltmiete/.test(costs), `${L}: detail lists "Details" (Kraftstoff), no rent costs`);
     await page.screenshot({ path: `${SC}/categories-car-${L}.png` });
+    await page.click('#detail-bar-msg'); await page.waitForTimeout(900);
+    const txt = await page.inputValue('#message-text');
+    ok(/Probefahrt/.test(txt) && !(await page.isVisible('.msg-mode-tab[data-msgmode="template"]')) && !(await page.isVisible('#message-blocks-block')),
+       `${L}: message for a car: seller inquiry, no template/blocks`);
+    await page.goBack(); await page.waitForTimeout(400);
     await api('DELETE', `/api/listings/swipe/${carId}`);
     { const v = await cspViolations(page); ok(!v.length, 'no CSP violations ' + JSON.stringify(v)); }
     await ctx.close();

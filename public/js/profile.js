@@ -706,6 +706,12 @@ const messageModal = {
         api('/api/profile'),
       ]);
     } catch (_) {}
+    // Autos & Co.: kurze Anfrage an den Verkäufer – ohne Bewerber-Profil, Bausteine, Gruppe und eigene Vorlage
+    this.isItem = (listing.category || 'wohnung') !== 'wohnung';
+    if (this.isItem) { cap = { ...cap, ai: false, members: [], blocks: [], ownProfileEmpty: false, groupProfileEmpty: false, hasGroupTemplate: false }; this.groupId = null; }
+    document.querySelector('.msg-mode-tab[data-msgmode="template"]').style.display = this.isItem ? 'none' : '';
+    $id('message-blocks-block').hidden = this.isItem;
+    if (this.isItem) $id('message-context').textContent = `Anfrage an den Verkäufer: ${listing.title || 'Inserat'}`;
     this.aiAvailable = !!cap.ai;
     this.members = cap.members || [];
     this.selected = new Set(this.members.filter(m => m.hasProfile).map(m => m.id));

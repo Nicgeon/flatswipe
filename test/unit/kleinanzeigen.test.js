@@ -9,8 +9,8 @@ eq([
   `${KA}/s-autos/bremen/c216l1r20`, `${KA}/s-autos/28199/preis::5000/c216l42r20`, `${KA}/s-wohnung-mieten/bremen/c203l1`,
   `${KA}/s-haus-mieten/c205`, `${KA}/s-auf-zeit-wg/bremen/c199l1`, `${KA}/s-fahrraeder/bremen/c217l1r10`,
   `${KA}/s-bremen/golf/k0l1`, `${KA}/s-wohnung-mieten/bremen/k0c203l1`, `${KA}/s-autos/golf/k0c216l1r50`, `${KA}/s-wohnung-mieten/bremen/k0c203`,
-  `${KA}/s-wohnung-mieten/bremen/anzeige:angebote/c203l1/`,
-].map(P.detectCategory), ['auto', 'auto', 'wohnung', 'wohnung', 'wohnung', 'sonstiges', 'sonstiges', 'wohnung', 'auto', 'wohnung', 'wohnung'],
+  `${KA}/s-wohnung-mieten/bremen/anzeige:angebote/c203l1/`, `${KA}/s-autos/bremen/preis::5000/c216l1r20+autos.km_i:,150000+autos.fuel_s:diesel`,
+].map(P.detectCategory), ['auto', 'auto', 'wohnung', 'wohnung', 'wohnung', 'sonstiges', 'sonstiges', 'wohnung', 'auto', 'wohnung', 'wohnung', 'auto'],
    'category from search URLs (also with keyword part "k0c203" and trailing slash)');
 eq([
   `${KA}/s-anzeige/opel-vivaro/3551630096-216-54`, `${KA}/s-anzeige/2-zimmer/3562508158-203-46`, `${KA}/s-anzeige/city-bike/3565398033-217-40`,

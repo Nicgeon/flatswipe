@@ -39,6 +39,19 @@ https://www.kleinanzeigen.de/s-<kategorie-slug>/<ort-slug>/[preis:<min>:<max>/]c
 
 Der Ort-Slug im Pfad ist nur Zierde; maßgeblich sind `c…`, `l…` und `r…`.
 
+## Merkmal-Filter
+
+Hängen mit `+` am letzten Abschnitt (Stand Dezember 2026 geprüft: Kilometer und Erstzulassung filtern
+wirklich, auch kombiniert mit Preis und Umkreis; Kraftstoff nach den Filter-Links der Suchseite):
+
+```
+/s-autos/bremen/preis::5000/c216l1r20+autos.km_i:,150000+autos.ez_i:2015,+autos.fuel_s:diesel
+```
+
+Bereich `min,max` (eine Seite darf leer sein), Auswahl als Wert. Weitere Merkmale stehen in den
+Filter-Links der Suchseite (`autos.marke_s`, `autos.power_i`, `autos.schaden_s` …). Die Schreibweise
+`/autos.km_i:,50000/` als eigener Pfad-Abschnitt wird dagegen ignoriert.
+
 ## Kategorie-IDs und Zuordnung in Flatswipe
 
 Die ID steht in Such-URLs als `c<ID>` im letzten Abschnitt (auch mit Stichwort-Teil davor:
