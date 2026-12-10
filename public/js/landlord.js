@@ -1,0 +1,363 @@
+/* ══════════════════════════════════════════════════════════
+   Vermieter-Bereich: Interessenten (Spalten/Liste), Detail mit Verlauf und Bewerberprofil,
+   Anzeigen, Stufen. Nutzt die Helfer aus app.js ($id, api, esc, icon, toast, sheets, nav).
+══════════════════════════════════════════════════════════ */
+(function () {
+  'use strict';
+
+  const PROFILE_SECTIONS = [
+    ['Basis', [['phone', 'Telefon'], ['email', 'E-Mail'], ['move_in', 'Einzug ab'], ['persons', 'Personen']]],
+    ['Beruf & Einkommen', [['occupation', 'Tätigkeit / Beruf'], ['income', 'Nettoeinkommen'], ['cost_coverage', 'Kostenübernahme (z. B. Jobcenter)'], ['guarantor', 'Bürgschaft']]],
+    ['Haushalt', [['pets', 'Haustiere'], ['smoker', 'Raucher'], ['children', 'Kinder']]],
+  ];
+  const DOCS = [['schufa', 'SCHUFA-Auskunft'], ['income_proof', 'Einkommensnachweise'], ['rent_free', 'Mietschuldenfreiheit'],
+                ['id', 'Ausweis'], ['self_disclosure', 'Selbstauskunft']];
+
+  const ll = { stages: [], ads: [], contacts: [], filter: { q: '', ad: '', label: '', thumb: '' }, stageTab: null };
+
+  const ago = d => {
+    if (!d) return '';
+    const min = Math.max(0, Math.round((Date.now() - new Date(String(d).replace(' ', 'T') + 'Z').getTime()) / 60000));
+    return min < 1 ? 'gerade eben' : min < 60 ? `vor ${min} Min.` : min < 1440 ? `vor ${Math.round(min / 60)} Std.` : `vor ${Math.round(min / 1440)} T.`;
+  };
+  const adById = id => ll.ads.find(a => a.id === id);
+  const stageById = id => ll.stages.find(s => s.id === id);
+  const isDesktop = () => matchMedia('(min-width: 900px)').matches;
+
+  // ── Übersicht ─────────────────────────────────────────────
+  async function loadInbox() {
+    const d = await api('/api/ll/overview');
+    if (d.error) { $id('ll-inbox-body').innerHTML = `<p class="form-error">${esc(d.error)}</p>`; return; }
+    Object.assign(ll, { stages: d.stages, ads: d.ads, contacts: d.contacts });
+    if (!ll.stageTab || !stageById(ll.stageTab)) ll.stageTab = ll.stages[0]?.id;
+    renderInbox();
+  }
+
+  function visibleContacts() {
+    const f = ll.filter, q = f.q.toLowerCase();
+    return ll.contacts.filter(c =>
+      (!f.ad || String(c.ad_id) === f.ad) &&
+      (!f.label || c.labels.includes(f.label)) &&
+      (!f.thumb || String(c.thumb) === f.thumb) &&
+      (!q || `${c.name} ${c.last?.text || ''} ${(adById(c.ad_id) || {}).title || ''}`.toLowerCase().includes(q)));
+  }
+
+  function card(c) {
+    const ad = adById(c.ad_id);
+    const thumb = c.thumb === 1 ? `<span class="ll-thumb up" title="Daumen hoch">${icon('heart', 'sm')}</span>`
+                : c.thumb === -1 ? `<span class="ll-thumb down" title="Daumen runter">${icon('x', 'sm')}</span>` : '';
+    return `<button type="button" class="ll-card${c.unread ? ' unread' : ''}" data-contact="${c.id}" draggable="${isDesktop()}">
+      <span class="ll-card-top"><b>${esc(c.name || 'Ohne Namen')}</b>${thumb}${c.unread ? `<span class="ll-dot" aria-label="${c.unread} ungelesen"></span>` : ''}<span class="ll-ago">${esc(ago(c.last_message_at || c.created_at))}</span></span>
+      ${ad ? `<span class="ll-card-ad">${esc(ad.title || 'Anzeige ' + (ad.ad_ref || ''))}</span>` : ''}
+      ${c.last ? `<span class="ll-card-last">${c.last.direction === 'out' ? '<i>Du:</i> ' : ''}${esc(c.last.text)}</span>` : ''}
+      ${c.labels.length ? `<span class="ll-labels">${c.labels.map(l => `<span class="ll-label">${esc(l)}</span>`).join('')}</span>` : ''}
+    </button>`;
+  }
+
+  function renderInbox() {
+    const body = $id('ll-inbox-body');
+    const allLabels = [...new Set(ll.contacts.flatMap(c => c.labels))].sort();
+    const f = ll.filter;
+    const list = visibleContacts();
+    const count = sid => list.filter(c => c.stage_id === sid).length;
+    const toolbar = `<div class="ll-toolbar">
+      <input type="search" id="ll-q" placeholder="Suchen (Name, Nachricht, Anzeige)" value="${esc(f.q)}" aria-label="Interessenten durchsuchen" maxlength="60">
+      <select id="ll-f-ad" aria-label="Anzeige"><option value="">Alle Anzeigen</option>${ll.ads.map(a => `<option value="${a.id}"${String(a.id) === f.ad ? ' selected' : ''}>${esc(a.title || a.ad_ref)}</option>`).join('')}</select>
+      <select id="ll-f-label" aria-label="Label"><option value="">Alle Labels</option>${allLabels.map(l => `<option${l === f.label ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      <select id="ll-f-thumb" aria-label="Bewertung"><option value="">Alle</option><option value="1"${f.thumb === '1' ? ' selected' : ''}>Daumen hoch</option><option value="-1"${f.thumb === '-1' ? ' selected' : ''}>Daumen runter</option></select>
+      <span class="ll-toolbar-gap"></span>
+      <button type="button" class="btn-ghost compact" id="ll-stages-btn">${icon('sliders', 'sm')}Stufen</button>
+      <button type="button" class="btn-primary btn-compact" id="ll-add-btn">${icon('plus', 'sm')}Interessent</button>
+    </div>`;
+    if (!ll.contacts.length) {
+      body.innerHTML = toolbar + `<div class="empty-state"><div class="empty-icon i" data-icon="chat"></div>
+        <p>Noch keine Interessenten.</p>
+        <p class="empty-sub">Sobald dein Kleinanzeigen-Konto verbunden ist, landen Anfragen automatisch hier. Bis dahin kannst du Interessenten von Hand anlegen.</p></div>`;
+    } else if (isDesktop()) {
+      body.innerHTML = toolbar + `<div class="ll-board">${ll.stages.map(s => `
+        <section class="ll-col" data-stage="${s.id}" aria-label="${esc(s.name)}">
+          <h3 class="ll-col-head ${s.kind}">${esc(s.name)} <span>${count(s.id)}</span></h3>
+          <div class="ll-col-body">${list.filter(c => c.stage_id === s.id).map(card).join('') || '<p class="ll-col-empty">–</p>'}</div>
+        </section>`).join('')}</div>`;
+    } else {
+      body.innerHTML = toolbar + `<div class="ll-stage-tabs" role="tablist">${ll.stages.map(s =>
+        `<button type="button" role="tab" class="swipe-cat" data-stage-tab="${s.id}" aria-selected="${s.id === ll.stageTab}">${esc(s.name)}<span class="cnt">${count(s.id)}</span></button>`).join('')}</div>
+        <div class="ll-list">${list.filter(c => c.stage_id === ll.stageTab).map(card).join('') || '<p class="ll-col-empty">Niemand in dieser Stufe.</p>'}</div>`;
+    }
+    hydrateIcons(body);
+  }
+
+  // Ereignisse der Übersicht (einmal am Container)
+  function bindInbox() {
+    const body = $id('ll-inbox-body');
+    body.addEventListener('input', e => { if (e.target.id === 'll-q') { ll.filter.q = e.target.value; renderInboxKeepFocus(); } });
+    body.addEventListener('change', e => {
+      const map = { 'll-f-ad': 'ad', 'll-f-label': 'label', 'll-f-thumb': 'thumb' };
+      if (map[e.target.id]) { ll.filter[map[e.target.id]] = e.target.value; renderInbox(); }
+    });
+    body.addEventListener('click', e => {
+      const tab = e.target.closest('[data-stage-tab]');
+      if (tab) { ll.stageTab = Number(tab.dataset.stageTab); renderInbox(); return; }
+      const c = e.target.closest('[data-contact]');
+      if (c) return openContact(Number(c.dataset.contact));
+      if (e.target.closest('#ll-add-btn')) return openAddSheet();
+      if (e.target.closest('#ll-stages-btn')) return openStagesSheet();
+    });
+    // Karten zwischen Spalten ziehen (Desktop)
+    body.addEventListener('dragstart', e => { const c = e.target.closest('[data-contact]'); if (c) e.dataTransfer.setData('text/plain', c.dataset.contact); });
+    body.addEventListener('dragover', e => { const col = e.target.closest('.ll-col'); if (col) { e.preventDefault(); col.classList.add('drop'); } });
+    body.addEventListener('dragleave', e => { const col = e.target.closest('.ll-col'); if (col && !col.contains(e.relatedTarget)) col.classList.remove('drop'); });
+    body.addEventListener('drop', async e => {
+      const col = e.target.closest('.ll-col');
+      if (!col) return;
+      e.preventDefault(); col.classList.remove('drop');
+      const id = Number(e.dataTransfer.getData('text/plain'));
+      const stage = Number(col.dataset.stage);
+      const c = ll.contacts.find(x => x.id === id);
+      if (!c || c.stage_id === stage) return;
+      c.stage_id = stage; renderInbox();
+      const r = await api(`/api/ll/contacts/${id}`, { method: 'PATCH', body: { stage_id: stage } });
+      if (r.error) { toast('❌ ' + r.error); loadInbox(); }
+    });
+  }
+  function renderInboxKeepFocus() {
+    const pos = $id('ll-q')?.selectionStart;
+    renderInbox();
+    const q = $id('ll-q'); if (q) { q.focus(); try { q.setSelectionRange(pos, pos); } catch (_) {} }
+  }
+
+  // ── Interessent: Detail ───────────────────────────────────
+  const detail = { id: null, data: null, saveT: null };
+
+  async function openContact(id) {
+    const d = await api(`/api/ll/contacts/${id}`);
+    if (d.error) return toast('❌ ' + d.error);
+    detail.id = id; detail.data = d;
+    const c = ll.contacts.find(x => x.id === id); if (c) c.unread = 0;
+    renderContact();
+    $id('ll-contact').style.display = 'flex';
+    renderInbox();
+  }
+  function closeContact() { $id('ll-contact').style.display = 'none'; detail.id = null; detail.data = null; }
+
+  function renderContact() {
+    const { contact: c, ad, messages, suggestions } = detail.data;
+    const p = c.profile || {}, docs = p.docs || {};
+    $id('ll-c-name').textContent = c.name || 'Ohne Namen';
+    $id('ll-c-ad').textContent = ad ? (ad.title || `Anzeige ${ad.ad_ref || ''}`) : 'Keiner Anzeige zugeordnet';
+    $id('ll-c-stage').innerHTML = ll.stages.map(s => `<option value="${s.id}"${s.id === c.stage_id ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
+    document.querySelectorAll('#ll-contact [data-thumb]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.thumb) === c.thumb)));
+    $id('ll-c-thread').innerHTML = messages.length ? messages.map(m => `
+      <div class="ll-msg ${m.direction}">
+        <div class="ll-msg-body">${esc(m.body)}</div>
+        <div class="ll-msg-meta">${m.direction === 'out' ? 'Du' : esc(c.name || 'Interessent')} · ${esc(ago(m.sent_at))}${m.status === 'manual' ? ' · selbst verschickt' : ''}</div>
+      </div>`).join('') : '<p class="ll-col-empty">Noch keine Nachrichten.</p>';
+    $id('ll-c-thread').scrollTop = 1e9;
+    $id('ll-c-suggest').innerHTML = suggestions.length ? `<div class="section-label">Erkannt in den Nachrichten</div>` + suggestions.map((s, i) => `
+      <div class="ll-sug"><div><b>${esc(s.label)}:</b> ${esc(s.value)}<small>„${esc(s.snippet)}“</small></div>
+      <button type="button" class="btn-ghost compact" data-sug="${i}">Übernehmen</button></div>`).join('') : '';
+    $id('ll-c-profile').innerHTML = PROFILE_SECTIONS.map(([title, fields]) => `
+      <div class="section-label">${esc(title)}</div>
+      ${fields.map(([k, label]) => `<div class="field-group"><label for="llp-${k}">${esc(label)}</label><input type="text" id="llp-${k}" data-pf="${k}" maxlength="200" value="${esc(p[k] || '')}"></div>`).join('')}
+    `).join('') + `<div class="section-label">Unterlagen</div><div class="ll-docs">${DOCS.map(([k, label]) =>
+      `<label class="ll-doc"><input type="checkbox" data-doc="${k}"${docs[k] ? ' checked' : ''}> ${esc(label)}</label>`).join('')}</div>`;
+    $id('ll-c-labels').innerHTML = c.labels.map(l => `<span class="ll-label">${esc(l)}<button type="button" data-unlabel="${esc(l)}" aria-label="Label ${esc(l)} entfernen">×</button></span>`).join('');
+    $id('ll-c-notes').value = c.notes || '';
+    hydrateIcons($id('ll-contact'));
+  }
+
+  async function patchContact(body, { quiet = false } = {}) {
+    const r = await api(`/api/ll/contacts/${detail.id}`, { method: 'PATCH', body });
+    if (r.error) { toast('❌ ' + r.error); return null; }
+    Object.assign(detail.data.contact, r.contact);
+    const i = ll.contacts.findIndex(x => x.id === detail.id);
+    if (i >= 0) ll.contacts[i] = { ...ll.contacts[i], ...r.contact };
+    if (!quiet) renderInbox();
+    return r;
+  }
+
+  function bindContact() {
+    const el = $id('ll-contact');
+    $id('ll-c-back').addEventListener('click', () => nav.back());
+    $id('ll-c-stage').addEventListener('change', e => patchContact({ stage_id: Number(e.target.value) }));
+    el.addEventListener('click', async e => {
+      const t = e.target.closest('[data-thumb]');
+      if (t) {
+        const v = Number(t.dataset.thumb), cur = detail.data.contact.thumb;
+        await patchContact({ thumb: cur === v ? null : v });
+        return renderContact();
+      }
+      const s = e.target.closest('[data-sug]');
+      if (s) {
+        const sug = detail.data.suggestions[Number(s.dataset.sug)];
+        await patchContact({ profile: { [sug.field]: sug.value } }, { quiet: true });
+        detail.data.suggestions.splice(Number(s.dataset.sug), 1);
+        return renderContact();
+      }
+      const u = e.target.closest('[data-unlabel]');
+      if (u) { await patchContact({ labels: detail.data.contact.labels.filter(l => l !== u.dataset.unlabel) }); return renderContact(); }
+      const tab = e.target.closest('[data-ll-tab]');
+      if (tab) {
+        el.dataset.tab = tab.dataset.llTab;
+        el.querySelectorAll('[data-ll-tab]').forEach(b => b.setAttribute('aria-selected', String(b === tab)));
+      }
+    });
+    // Profil: speichert kurz nach dem Tippen
+    el.addEventListener('input', e => {
+      const k = e.target.dataset.pf;
+      if (!k) return;
+      clearTimeout(detail.saveT);
+      detail.saveT = setTimeout(() => patchContact({ profile: { [k]: e.target.value } }, { quiet: true }), 500);
+    });
+    el.addEventListener('change', e => {
+      const k = e.target.dataset.doc;
+      if (k) patchContact({ profile: { docs: { [k]: e.target.checked } } }, { quiet: true });
+    });
+    $id('ll-c-notes').addEventListener('change', e => patchContact({ notes: e.target.value }, { quiet: true }));
+    $id('ll-c-label-add').addEventListener('keydown', async e => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const v = e.target.value.trim();
+      if (!v) return;
+      e.target.value = '';
+      await patchContact({ labels: [...detail.data.contact.labels, v] });
+      renderContact();
+    });
+    $id('ll-c-copy').addEventListener('click', () => {
+      const t = $id('ll-c-reply').value.trim();
+      if (t) navigator.clipboard?.writeText(t).then(() => toast('📋 Kopiert – jetzt in Kleinanzeigen einfügen'));
+    });
+    $id('ll-c-sent').addEventListener('click', async () => {
+      const body = $id('ll-c-reply').value.trim();
+      if (!body) return;
+      const r = await api(`/api/ll/contacts/${detail.id}/messages`, { method: 'POST', body: { body } });
+      if (r.error) return toast('❌ ' + r.error);
+      $id('ll-c-reply').value = '';
+      await openContact(detail.id);
+      loadInbox();
+    });
+    $id('ll-c-delete').addEventListener('click', async () => {
+      const name = detail.data.contact.name || 'diesen Interessenten';
+      if (!confirm(`${name} mit allen Nachrichten, Profil und Notizen endgültig löschen?`)) return;
+      const r = await api(`/api/ll/contacts/${detail.id}`, { method: 'DELETE' });
+      if (r.error) return toast('❌ ' + r.error);
+      toast('🗑️ Gelöscht');
+      nav.back();
+      loadInbox();
+    });
+  }
+
+  // ── Interessent von Hand ──────────────────────────────────
+  function openAddSheet() {
+    $id('ll-add-name').value = ''; $id('ll-add-msg').value = ''; clr('ll-add-error');
+    $id('ll-add-ad').innerHTML = `<option value="">Keine</option>` + ll.ads.filter(a => a.status !== 'closed').map(a => `<option value="${a.id}">${esc(a.title || a.ad_ref)}</option>`).join('');
+    sheets.open('ll-add-sheet');
+  }
+  async function saveAdd() {
+    const r = await api('/api/ll/contacts', { method: 'POST', body: {
+      name: $id('ll-add-name').value, ad_id: $id('ll-add-ad').value ? Number($id('ll-add-ad').value) : null, message: $id('ll-add-msg').value } });
+    if (r.error) return setErr('ll-add-error', r.error);
+    sheets.close('ll-add-sheet');
+    await loadInbox();
+    openContact(r.contact.id);
+  }
+
+  // ── Stufen anpassen ───────────────────────────────────────
+  function openStagesSheet() { renderStages(); sheets.open('ll-stages-sheet'); }
+  function renderStages() {
+    $id('ll-stages-list').innerHTML = ll.stages.map((s, i) => `<div class="ll-stage-row" data-stage-row="${s.id}">
+      <input type="text" value="${esc(s.name)}" maxlength="40" data-stage-name="${s.id}" aria-label="Name der Stufe">
+      <span class="ll-kind ${s.kind}">${s.kind === 'won' ? 'Zusage' : s.kind === 'lost' ? 'Absage' : ''}</span>
+      <button type="button" class="icon-btn" data-stage-move="-1" ${i === 0 ? 'disabled' : ''} aria-label="Nach oben">${icon('back', 'sm')}</button>
+      <button type="button" class="icon-btn" data-stage-move="1" ${i === ll.stages.length - 1 ? 'disabled' : ''} aria-label="Nach unten">${icon('next', 'sm')}</button>
+      <button type="button" class="icon-btn" data-stage-del aria-label="Stufe löschen">${icon('trash', 'sm')}</button>
+    </div>`).join('');
+  }
+  function bindStages() {
+    const box = $id('ll-stages-list');
+    box.addEventListener('change', async e => {
+      const id = e.target.dataset.stageName;
+      if (!id) return;
+      const r = await api(`/api/ll/stages/${id}`, { method: 'PATCH', body: { name: e.target.value } });
+      if (r.error) return toast('❌ ' + r.error);
+      ll.stages = r.stages; renderInbox();
+    });
+    box.addEventListener('click', async e => {
+      const row = e.target.closest('[data-stage-row]');
+      if (!row) return;
+      const id = row.dataset.stageRow;
+      let r;
+      if (e.target.closest('[data-stage-move]')) r = await api(`/api/ll/stages/${id}`, { method: 'PATCH', body: { move: Number(e.target.closest('[data-stage-move]').dataset.stageMove) } });
+      else if (e.target.closest('[data-stage-del]')) {
+        const st = stageById(Number(id));
+        if (!confirm(`Stufe „${st.name}“ löschen? Interessenten darin wandern in die erste Stufe.`)) return;
+        r = await api(`/api/ll/stages/${id}`, { method: 'DELETE' });
+      } else return;
+      if (r.error) return toast('❌ ' + r.error);
+      ll.stages = r.stages; renderStages(); loadInbox();
+    });
+    $id('ll-stage-add').addEventListener('click', async () => {
+      const name = $id('ll-stage-new').value.trim();
+      if (!name) return;
+      const r = await api('/api/ll/stages', { method: 'POST', body: { name } });
+      if (r.error) return toast('❌ ' + r.error);
+      $id('ll-stage-new').value = '';
+      ll.stages = r.stages; renderStages(); renderInbox();
+    });
+  }
+
+  // ── Anzeigen ──────────────────────────────────────────────
+  async function loadAds() {
+    const d = await api('/api/ll/overview');
+    if (d.error) { $id('ll-ads-body').innerHTML = `<p class="form-error">${esc(d.error)}</p>`; return; }
+    Object.assign(ll, { stages: d.stages, ads: d.ads, contacts: d.contacts });
+    const per = (adId, kind) => ll.contacts.filter(c => c.ad_id === adId && (stageById(c.stage_id) || {}).kind === kind).length;
+    const STATUS = { active: 'Aktiv', reserved: 'Reserviert', closed: 'Abgeschlossen' };
+    const folders = [...new Set(ll.ads.map(a => a.folder || ''))].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b));
+    $id('ll-ads-body').innerHTML = `<div class="ll-toolbar"><span class="ll-toolbar-gap"></span>
+      <button type="button" class="btn-primary btn-compact" id="ll-ad-add-btn">${icon('plus', 'sm')}Anzeige</button></div>` +
+      (ll.ads.length ? folders.map(f => `<div class="section-label">${esc(f || 'Ohne Ordner')}</div><div class="ll-ads">${ll.ads.filter(a => (a.folder || '') === f).map(a => `
+        <div class="ll-ad ${a.status}" data-ad="${a.id}">
+          <div class="ll-ad-main"><b>${esc(a.title || 'Anzeige')}</b>
+            <span>${a.ad_ref ? `Nr. ${esc(a.ad_ref)} · ` : ''}${a.contacts} Interessent${a.contacts === 1 ? '' : 'en'} · ${per(a.id, 'open')} offen · ${per(a.id, 'won')} Zusage</span></div>
+          <select data-ad-status aria-label="Status">${Object.entries(STATUS).map(([k, l]) => `<option value="${k}"${a.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
+          <input type="text" data-ad-folder value="${esc(a.folder || '')}" placeholder="Ordner" maxlength="40" aria-label="Ordner">
+          ${a.ad_ref ? `<a class="icon-btn" href="https://www.kleinanzeigen.de/s-anzeige/${encodeURIComponent(a.ad_ref)}" target="_blank" rel="noopener" aria-label="Bei Kleinanzeigen öffnen">${icon('external', 'sm')}</a>` : ''}
+        </div>`).join('')}</div>`).join('')
+      : `<div class="empty-state"><div class="empty-icon i" data-icon="home"></div><p>Noch keine Anzeigen.</p>
+         <p class="empty-sub">Anzeigen kommen mit den Nachrichten automatisch dazu. Du kannst sie auch selbst eintragen.</p></div>`);
+    hydrateIcons($id('ll-ads-body'));
+  }
+  function bindAds() {
+    const body = $id('ll-ads-body');
+    body.addEventListener('change', async e => {
+      const row = e.target.closest('[data-ad]');
+      if (!row) return;
+      const patch = e.target.matches('[data-ad-status]') ? { status: e.target.value } : e.target.matches('[data-ad-folder]') ? { folder: e.target.value } : null;
+      if (!patch) return;
+      const r = await api(`/api/ll/ads/${row.dataset.ad}`, { method: 'PATCH', body: patch });
+      if (r.error) toast('❌ ' + r.error); else loadAds();
+    });
+    body.addEventListener('click', e => { if (e.target.closest('#ll-ad-add-btn')) { $id('ll-ad-title').value = ''; $id('ll-ad-ref').value = ''; clr('ll-ad-error'); sheets.open('ll-ad-sheet'); } });
+    $id('ll-ad-save').addEventListener('click', async () => {
+      const r = await api('/api/ll/ads', { method: 'POST', body: { title: $id('ll-ad-title').value, ad_ref: $id('ll-ad-ref').value } });
+      if (r.error) return setErr('ll-ad-error', r.error);
+      sheets.close('ll-ad-sheet'); loadAds();
+    });
+  }
+
+  function loadTemplates() {
+    $id('ll-templates-body').innerHTML = `<div class="empty-state"><div class="empty-icon i" data-icon="file"></div>
+      <p>Vorlagen kommen als Nächstes.</p><p class="empty-sub">Antworten mit Platzhaltern wie {name} und {anzeige} – auf Wunsch automatisch bei der ersten Nachricht.</p></div>`;
+    hydrateIcons($id('ll-templates-body'));
+  }
+
+  // ── Start ─────────────────────────────────────────────────
+  bindInbox(); bindContact(); bindStages(); bindAds();
+  $id('ll-add-save').addEventListener('click', saveAdd);
+  nav.register({ el: $id('ll-contact'), isOpen: () => $id('ll-contact').style.display === 'flex', close: closeContact });
+  let lastDesktop = isDesktop();
+  addEventListener('resize', () => { if (isDesktop() !== lastDesktop) { lastDesktop = isDesktop(); if (document.getElementById('view-ll-inbox').classList.contains('active')) renderInbox(); } });
+
+  window.llUi = { loadInbox, loadAds, loadTemplates, openContact };
+})();

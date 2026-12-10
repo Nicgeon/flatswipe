@@ -834,6 +834,88 @@
   </div>
 </div>
 
+<!-- ══ VERMIETEN: Interessent im Detail ═════════════════════ -->
+<div id="ll-contact" class="ll-contact" style="display:none" data-tab="thread">
+  <div class="ll-contact-inner" role="dialog" aria-modal="true" aria-labelledby="ll-c-name">
+    <header class="ll-c-head">
+      <button class="sub-back" id="ll-c-back" type="button" aria-label="Zurück"><span class="i" data-icon="back"></span></button>
+      <div class="ll-c-title"><h2 id="ll-c-name"></h2><span id="ll-c-ad"></span></div>
+      <div class="ll-c-actions">
+        <select id="ll-c-stage" aria-label="Stufe"></select>
+        <button type="button" class="ll-thumb-btn up" data-thumb="1" aria-pressed="false" aria-label="Daumen hoch" title="Daumen hoch"><span class="i sm" data-icon="heart"></span></button>
+        <button type="button" class="ll-thumb-btn down" data-thumb="-1" aria-pressed="false" aria-label="Daumen runter" title="Daumen runter"><span class="i sm" data-icon="x"></span></button>
+        <button type="button" class="icon-btn" id="ll-c-delete" aria-label="Interessent löschen" title="Löschen"><span class="i sm" data-icon="trash"></span></button>
+      </div>
+    </header>
+    <div class="ll-c-tabs" role="tablist">
+      <button type="button" role="tab" data-ll-tab="thread" aria-selected="true">Verlauf</button>
+      <button type="button" role="tab" data-ll-tab="profile" aria-selected="false">Profil</button>
+      <button type="button" role="tab" data-ll-tab="notes" aria-selected="false">Notizen</button>
+    </div>
+    <div class="ll-c-body">
+      <section class="ll-c-pane ll-c-thread-col" data-pane="thread">
+        <div id="ll-c-thread" class="ll-thread"></div>
+        <div class="ll-reply">
+          <textarea id="ll-c-reply" rows="3" maxlength="20000" placeholder="Antwort schreiben …" aria-label="Antwort"></textarea>
+          <div class="ll-reply-actions">
+            <span class="notify-sub">Direkt senden kommt mit dem Kleinanzeigen-Anschluss – bis dahin kopieren und dort abschicken.</span>
+            <button type="button" class="btn-ghost compact" id="ll-c-copy">Kopieren</button>
+            <button type="button" class="btn-secondary compact" id="ll-c-sent">Als gesendet festhalten</button>
+          </div>
+        </div>
+      </section>
+      <section class="ll-c-pane ll-c-side" data-pane="profile">
+        <div id="ll-c-suggest" class="ll-suggest"></div>
+        <div id="ll-c-profile" class="ll-profile"></div>
+      </section>
+      <section class="ll-c-pane ll-c-side" data-pane="notes">
+        <div class="section-label">Labels</div>
+        <div id="ll-c-labels" class="ll-labels"></div>
+        <input type="text" id="ll-c-label-add" maxlength="30" placeholder="Label hinzufügen und Enter" aria-label="Label hinzufügen">
+        <div class="section-label">Notizen</div>
+        <textarea id="ll-c-notes" rows="6" maxlength="5000" aria-label="Notizen"></textarea>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- Interessent von Hand -->
+<div id="ll-add-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="ll-add-title">
+    <div class="sheet-head"><h3 id="ll-add-title">Interessent anlegen</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <div class="field-group"><label for="ll-add-name">Name</label><input type="text" id="ll-add-name" maxlength="100"></div>
+    <div class="field-group"><label for="ll-add-ad">Anzeige</label><select id="ll-add-ad"></select></div>
+    <div class="field-group"><label for="ll-add-msg">Nachricht oder Notiz (optional)</label><textarea id="ll-add-msg" rows="4" maxlength="20000"></textarea></div>
+    <button type="button" class="btn-primary" id="ll-add-save">Anlegen</button>
+    <p class="form-error" id="ll-add-error"></p>
+  </div>
+</div>
+
+<!-- Stufen anpassen -->
+<div id="ll-stages-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="ll-stages-title">
+    <div class="sheet-head"><h3 id="ll-stages-title">Stufen anpassen</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <p class="notify-sub">Umbenennen, Reihenfolge ändern, löschen oder neue Stufen ergänzen. „Zusage“ und „Absage“ zählen für die Aufbewahrung.</p>
+    <div id="ll-stages-list" class="ll-stages-list"></div>
+    <div class="inline-row"><div class="field-group" style="flex:1"><input type="text" id="ll-stage-new" maxlength="40" placeholder="Neue Stufe" aria-label="Neue Stufe"></div>
+      <button type="button" class="btn-secondary compact" id="ll-stage-add">Hinzufügen</button></div>
+  </div>
+</div>
+
+<!-- Anzeige eintragen -->
+<div id="ll-ad-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="ll-ad-sheet-title">
+    <div class="sheet-head"><h3 id="ll-ad-sheet-title">Anzeige eintragen</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <div class="field-group"><label for="ll-ad-title">Titel</label><input type="text" id="ll-ad-title" maxlength="200"></div>
+    <div class="field-group"><label for="ll-ad-ref">Anzeigennummer bei Kleinanzeigen (optional)</label><input type="text" id="ll-ad-ref" maxlength="30" inputmode="numeric"></div>
+    <button type="button" class="btn-primary" id="ll-ad-save">Speichern</button>
+    <p class="form-error" id="ll-ad-error"></p>
+  </div>
+</div>
+
 <!-- Willkommen nach der Registrierung -->
 <div id="welcome-sheet" class="modal sheet" style="display:none">
   <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
@@ -1033,6 +1115,7 @@
 <script src="/js/theme.js"></script>
 <script src="/js/nav.js"></script>
 <script src="/js/app.js"></script>
+<script src="/js/landlord.js"></script>
 <script src="/js/profile.js"></script>
 </body>
 </html>

@@ -148,6 +148,9 @@ function renderView(name) {
   if (name === 'account' || name === 'notify') loadSettings();
   if (name === 'admin')    loadAdminUsers();
   if (name === 'me')       loadMeStatus();
+  if (name === 'll-inbox')     window.llUi?.loadInbox();
+  if (name === 'll-ads')       window.llUi?.loadAds();
+  if (name === 'll-templates') window.llUi?.loadTemplates();
   if (name === 'profile')  window.loadProfilePage?.();
   if (name === 'archive')  loadArchive();
   if (name === 'add')      loadMyAddedListings();
