@@ -33,6 +33,7 @@ const TESTS = [
   ['api/limits.test.js', {}],
   ['api/categories.test.js', { plan: catPlan }],
   ['api/searches.test.js', { plan: searchPlan }],
+  ['api/landlord.test.js', {}],
   ['api/duplicates.test.js', { plan: dupPlan }],
 ];
 if (withUi) for (const size of [['390', '844'], ['1440', '900']]) TESTS.push(

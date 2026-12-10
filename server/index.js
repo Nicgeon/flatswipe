@@ -18,6 +18,7 @@ const webpush    = require('web-push');
 const { computeClusters } = require('./dedupe');
 const Categories = require('../public/js/categories');
 const Searches = require('./searches');
+const Landlord = require('./landlord');
 const poller = require('./poller');
 const { pollSearchJob, checkExistingListings, detectPlatform, detectCategory, scrapeListing, validateSearchUrl, isUrlAllowed, safeAgentFor, safeHttpsAgent } = require('./poller');
 const mailer     = require('./mailer');
@@ -398,6 +399,7 @@ async function initDb() {
   migrate("ALTER TABLE search_jobs ADD COLUMN managed         INTEGER DEFAULT 0");
   // Vermieter-Modus (Nachrichten von Interessenten organisieren), pro Konto zuschaltbar
   migrate("ALTER TABLE users       ADD COLUMN landlord        INTEGER DEFAULT 0");
+  ll = Landlord.init(db, { dbAll, dbGet, dbRun });
   db.exec(`
     CREATE TABLE IF NOT EXISTS saved_searches (
       id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -856,6 +858,12 @@ app.post('/api/auth/reset-password', authLimiter, async (req, res) => {
 });
 
 // ── User settings ──────────────────────────────────────────
+// Vermieter-Bereich (server/landlord.js); ll wird in initDb angelegt
+let ll = null;
+Landlord.routes(app, { get stagesOf() { return ll.stagesOf; }, get adFor() { return ll.adFor; }, get importMessage() { return ll.importMessage; },
+  get contactSummary() { return ll.contactSummary; }, get parse() { return ll.parse; } },
+  { dbAll, dbGet, dbRun, saveDb: (...a) => saveDb(...a), requireAuth });
+
 app.put('/api/user/landlord', requireAuth, (req, res) => {
   const enabled = req.body?.enabled === true;
   dbRun('UPDATE users SET landlord=? WHERE id=?', [enabled ? 1 : 0, req.session.userId]);
