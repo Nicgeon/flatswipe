@@ -17,6 +17,10 @@ eq(C.lists({ nebenkosten: '100 €', price: '900 €' }).total, null, 'no Warmmi
 eq(C.priceParts(car), { main: '12.500 € VB', note: '', alt: '', altNote: '' }, 'car: one price, no "kalt"');
 eq(C.facts(car), [{ icon: 'gauge', text: '85.000 km' }, { icon: 'calendar', text: 'EZ 03/2018' }], 'car chips from attrs_json');
 eq(C.lists(car), { costs: [], total: null, details: [['Kraftstoff', 'Benzin']] }, 'car details');
+const car2 = { category: 'auto', attrs_json: JSON.stringify({ kilometerstand: '1 km', kraftstoff: 'Diesel', anzahl_tueren: '4/5', aussenfarbe: 'Silber', neu_xy: 'ja' }) };
+eq(C.lists(car2).details, [['Kraftstoff', 'Diesel'], ['Türen', '4/5'], ['Außenfarbe', 'Silber'], ['Neu xy', 'ja']], 'car: all other attributes follow, with readable labels');
+const bike = { category: 'sonstiges', price: '70 €', attrs_json: JSON.stringify({ art: 'Herren', typ: 'Cityräder', zustand: 'Gut' }) };
+eq([C.facts(bike), C.lists(bike).details], [[{ icon: 'check', text: 'Gut' }], [['Art', 'Herren'], ['Typ', 'Cityräder']]], 'other items: condition as chip, Art/Typ as details');
 eq([C.priceNumber(flat), C.priceNumber(car), C.priceNumber({})], [700, 12500, Infinity], 'sort value');
 eq(C.changeLabel(flat, 'price'), 'Warmmiete', 'change label flat');
 eq(C.changeLabel(car, 'price'), 'Preis', 'change label car');

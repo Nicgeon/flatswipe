@@ -14,23 +14,29 @@ Flatswipe helps you (and your friends, your partner, your future flatmates) find
 sites like Kleinanzeigen, ImmoScout24 & co. Search agents keep an eye on the portals for you, new listings
 land in a stack and you swipe them left or right – just like that *other* app, but the match is a flat.
 
+Flats are the main thing, but not the only one: tell it you want a car within 20 km, a bike or a sofa,
+and it swipes those too. 🚗🚲🛋️
+
 _It's not as full-fledged as I'd wish it to be, but it's not bad._ Runs in a docker compose :>
 
 ## What it can do
 
-- 🔎 **Search agents** for the result pages of the supported portals – with interval, visibility
-  (private, group, everyone) and an archive
-- 👉 **Swipe** with ratings, a detail view, photos and a map
+- 🔎 **Saved searches**: pick what (flats, cars, bikes, furniture …), where and how far, set a price limit
+  (for cars also mileage, first registration and fuel) – Flatswipe builds the search agents itself
+- 🧭 **Search agents** for any result page of the supported portals too, for the experts – with interval,
+  visibility (private, group, everyone) and an archive
+- 👉 **Swipe** with ratings, a detail view, photos and a map – one stack, filterable by category
 - 👯 **Groups**: rate together and see where you all agree
 - 🧹 **Duplicate detection**: the same flat on three portals shows up once
-- ✉️ **Applicant profile & message templates** – optionally polished by an AI via an
-  OpenAI-compatible API
+- ✉️ **Applicant profile & message templates** for flats – optionally polished by an AI via an
+  OpenAI-compatible API; a short inquiry to the seller for everything else
 - 🔔 **Notifications** via web push and e-mail
 - 📱 Installable as a **PWA**, with a back button and deep links that behave like a real app
 
 ### Supported portals
 
-Kleinanzeigen, ImmoScout24, Immowelt, Rentola, meinestadt.de, Vonovia, LEG and GEWOBA.
+Flats: Kleinanzeigen, ImmoScout24, Immowelt, Rentola, meinestadt.de, Vonovia, LEG and GEWOBA.
+Everything else (cars, bikes, motorbikes, electronics, furniture, fashion, kids' stuff, hobby): Kleinanzeigen.
 Heads-up: portals like to redesign their pages, so a scraper can break any day. Issues welcome!
 
 > The app itself speaks German – it's built for the German flat hunt, after all.

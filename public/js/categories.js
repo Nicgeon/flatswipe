@@ -7,7 +7,7 @@
  *   price    Hauptpreis auf Karten: `main` (+ Zusatz `mainNote`), optional zweiter Preis `alt`
  *   facts    kurze Chips auf Karten und in der Detailansicht (z. B. „58 m²“, „2 Zi.“)
  *   costs    Liste „Kosten“ in der Detailansicht, `total` als hervorgehobene Summe
- *   details  Liste „Details“ in der Detailansicht
+ *   details  Liste „Details“ in der Detailansicht; detailsAll: danach alle übrigen Zusatzangaben
  *   changes  Feldnamen für den Änderungsverlauf
  *   kleinanzeigen  Kategorie-IDs bei Kleinanzeigen (aus Such- und Anzeigen-URLs, siehe
  *            docs/kleinanzeigen-suche.md); alles ohne Zuordnung ist „Sonstiges“
@@ -51,6 +51,7 @@
       costs:   [],
       details: [['Marke', 'attr:marke'], ['Modell', 'attr:modell'], ['Leistung', 'attr:leistung'], ['Kraftstoff', 'attr:kraftstoff'],
                 ['Getriebe', 'attr:getriebe'], ['Fahrzeugtyp', 'attr:fahrzeugtyp'], ['HU bis', 'attr:hu']],
+      detailsAll: true,
       changes: { title: 'Titel', price: 'Preis' },
       kleinanzeigen: [216],
       priceLabel: 'Preis',
@@ -67,9 +68,10 @@
     sonstiges: {
       label: 'Sonstiges', one: 'Inserat', icon: 'grid',
       price:   { main: 'price' },
-      facts:   [],
+      facts:   [{ key: 'attr:zustand', icon: 'check' }],
       costs:   [],
-      details: [['Zustand', 'attr:zustand'], ['Versand', 'attr:versand']],
+      details: [['Art', 'attr:art'], ['Typ', 'attr:typ'], ['Versand', 'attr:versand']],
+      detailsAll: true,
       changes: { title: 'Titel', price: 'Preis' },
       priceLabel: 'Preis',
       message: { thing: 'den Artikel', visit: 'Gern würde ich ihn mir ansehen bzw. abholen.', visitDu: 'Gern würde ich ihn mir ansehen bzw. abholen.' },
@@ -77,7 +79,7 @@
         { key: 'fahrraeder',  label: 'Fahrräder & Zubehör',      slug: 's-fahrraeder',             id: 217 },
         { key: 'motorraeder', label: 'Motorräder & Roller',      slug: 's-motorraeder-roller',     id: 305 },
         { key: 'elektronik',  label: 'Elektronik',               slug: 's-multimedia-elektronik',  id: 161 },
-        { key: 'haus-garten', label: 'Haus & Garten',            slug: 's-haus-garten',            id: 80 },
+        { key: 'haus-garten', label: 'Möbel, Haus & Garten',     slug: 's-haus-garten',            id: 80 },
         { key: 'mode',        label: 'Mode & Beauty',            slug: 's-mode-beauty',            id: 153 },
         { key: 'familie',     label: 'Familie, Kind & Baby',     slug: 's-familie-kind-baby',      id: 17 },
         { key: 'freizeit',    label: 'Freizeit & Hobby',         slug: 's-freizeit-nachbarschaft', id: 185 },
@@ -129,6 +131,15 @@
     .filter(x => x.v)
     .map(({ f, v }) => ({ icon: f.icon, text: `${f.prefix || ''}${v}${f.suffix || ''}` }));
 
+  // Beschriftung für Zusatzangaben ohne eigenen Eintrag in details (Schlüssel sind ohne Umlaute)
+  const ATTR_LABELS = {
+    anzahl_tueren: 'Türen', umweltplakette: 'Umweltplakette', schadstoffklasse: 'Schadstoffklasse', aussenfarbe: 'Außenfarbe',
+    material_innenausstattung: 'Innenausstattung', fahrzeugzustand: 'Zustand', anzahl_sitzplaetze: 'Sitzplätze',
+    groesse: 'Größe', farbe: 'Farbe', marke: 'Marke', modell: 'Modell', zustand: 'Zustand', versand: 'Versand',
+    rahmenhoehe: 'Rahmenhöhe', erstzulassung: 'Erstzulassung', kilometerstand: 'Kilometerstand', leistung: 'Leistung', hubraum: 'Hubraum',
+  };
+  const attrLabel = k => ATTR_LABELS[k] || (k.charAt(0).toUpperCase() + k.slice(1)).replace(/_/g, ' ');
+
   // { costs: [[label, value]], total: [label, value] | null, details: [[label, value]] }
   function lists(listing) {
     const c = categoryOf(listing);
@@ -141,7 +152,15 @@
       const base = value(listing, c.costs[0] && c.costs[0][1]);
       if (t && base && t !== base) total = [c.total[0], t];
     }
-    return { costs, total, details: rows(c.details) };
+    const details = rows(c.details);
+    if (c.detailsAll) {
+      // alle weiteren Zusatzangaben, die weder als Chip noch oben in den Details stehen
+      const shown = new Set([...c.facts.map(f => f.key), ...c.details.map(d => d[1])]);
+      for (const [k, v] of Object.entries(attrs(listing))) {
+        if (!shown.has(`attr:${k}`) && String(v).trim()) details.push([attrLabel(k), String(v).trim()]);
+      }
+    }
+    return { costs, total, details };
   }
 
   const changeLabel = (listing, field) => categoryOf(listing).changes[field] || field;
