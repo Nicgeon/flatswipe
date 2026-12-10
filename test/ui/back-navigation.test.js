@@ -14,7 +14,7 @@ const { chromium, launchOptions } = require('../helpers/browser');
  await page.reload(); await page.waitForSelector('.swipe-card',{timeout:8000}); await wait(300);
  let s=await st(); ok(s.v==='view-swipe'&&s.hash===''&&s.trail==='swipe'&&s.ov===0,'home '+JSON.stringify(s));
  // 5 tabs
- ok(await page.$$eval('.tab-nav',e=>e.map(x=>x.textContent.trim().replace(/^\d+/,'')).join(','))==='Swipen,Bewertet,Suche,Gruppen,Profil','tab labels');
+ ok(await page.$$eval('.tab-nav',e=>e.filter(x=>getComputedStyle(x).display!=='none').map(x=>x.textContent.trim().replace(/^\d+/,'')).join(','))==='Swipen,Bewertet,Suche,Gruppen,Profil','tab labels');
  // tab hopping does not pile up history
  await tab('rated'); await tab('groups'); await tab('search'); await tab('me'); await tab('rated');
  s=await st(); ok(s.v==='view-rated'&&s.hash==='#/bewertet'&&s.trail==='swipe>rated','rated '+JSON.stringify(s));

@@ -13,7 +13,7 @@ const B=BASE;
     await page.evaluate(async(th)=>{localStorage.setItem('ws-theme',th);await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'anna@x.de',password:'secret123'})})},th);
     await page.reload(); await page.waitForSelector('.swipe-card',{timeout:8000}); await page.waitForTimeout(600);
     const L=`${label} ${th}`; const vis=s=>page.isVisible(s); const act=()=>page.evaluate(()=>document.querySelector('.tab-nav.active')?.dataset.tab);
-    const labels=(await page.$$eval('.tab-nav',e=>e.map(x=>x.textContent.trim().replace(/^\d+/,'')))).join(',');
+    const labels=(await page.$$eval('.tab-nav',e=>e.filter(x=>getComputedStyle(x).display!=='none').map(x=>x.textContent.trim().replace(/^\d+/,'')))).join(',');
     ok(labels==='Swipen,Bewertet,Suche,Gruppen,Profil',`${L}: five tabs (${labels})`);
     ok((await page.$$('#nav-inserate, #account-menu, .tab-nav[data-view="more"]')).length===0,`${L}: no dropdown menus / Mehr tab any more`);
     // tab bar position
@@ -33,7 +33,7 @@ const B=BASE;
     }
     // Profil page
     await page.click('.tab-nav[data-tab="me"]'); await page.waitForTimeout(500);
-    ok((await page.locator('#view-me .mh-row:not([hidden])').count())===4,`${L}: 4 rows on Profil page (Anna is admin)`);
+    ok((await page.locator('#view-me .mh-row:not([hidden])').count())===5,`${L}: 5 rows on Profil page (Anna is admin; incl. Vermieter-Modus)`);
     ok((await page.textContent('#mh-notify-sub')).length>0&&/^\d+$/.test((await page.textContent('#stat-likes')).trim()),`${L}: status line + stats on Profil page`);
     ok((await page.locator('#view-me .mh-group').allTextContents()).join('|')==='Darstellung',`${L}: only "Darstellung" group left`);
     ok((await page.textContent('#me-name')).trim()==='Anna'&&(await page.textContent('#me-email')).includes('@'),`${L}: name + email on Profil page`);
