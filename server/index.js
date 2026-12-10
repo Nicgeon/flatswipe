@@ -2859,6 +2859,11 @@ function startScheduler() {
   }
   setTimeout(() => { pollTick(); setInterval(pollTick, 60000); }, 15000);
 
+  // Vermieter: Interessenten nach der eingestellten Frist ohne Aktivität löschen (außer Zusage)
+  const llPurge = () => { try { const n = ll.purgeExpired(); if (n) { saveDb(); console.log(`[Vermieter] ${n} Interessenten nach Ablauf der Aufbewahrung gelöscht`); } }
+                          catch (e) { console.error('[Vermieter] Aufbewahrung:', e.message); } };
+  setTimeout(() => { llPurge(); setInterval(llPurge, 6 * 60 * 60 * 1000); }, 2 * 60 * 1000);
+
   // Status check: every 6 hours
   setTimeout(() => { runStatusCheck(); setInterval(runStatusCheck, 6 * 60 * 60 * 1000); }, 5 * 60 * 1000);
 

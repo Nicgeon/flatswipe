@@ -1627,8 +1627,16 @@ body[data-mode="landlord"] .swipe-counter { display:none !important; }
   .ll-toolbar select { min-width:0;font-size:.8rem;padding:7px 8px; }
   .ll-toolbar-gap { display:none; }
   .ll-toolbar #ll-stages-btn { grid-column:1 / 2; justify-content:center; }
-  .ll-toolbar #ll-add-btn, .ll-toolbar #ll-ad-add-btn { grid-column:2 / -1; justify-content:center; margin-top:0; }
+  .ll-toolbar #ll-add-btn, .ll-toolbar #ll-export-btn { justify-content:center; margin-top:0; }
+  .ll-toolbar #ll-ad-add-btn { grid-column:2 / -1; justify-content:center; margin-top:0; }
 }
+
+/* Export, Aufbewahrung */
+.ll-export-actions { display:flex;gap:10px;flex-wrap:wrap;margin:12px 0; }
+.ll-export-actions a { flex:1;display:flex;align-items:center;justify-content:center;text-align:center;text-decoration:none; }
+.ll-retention { display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:14px;background:var(--bg2);border:1px solid var(--border);max-width:640px; }
+.ll-retention label { font-size:.9rem; }
+.ll-retention select { align-self:flex-start;background:var(--bg3);border:1px solid var(--border-input);border-radius:10px;color:var(--text);font:inherit;font-size:.86rem;padding:7px 9px; }
 
 /* Vorlagen */
 .ll-signature, #ll-tpl-body, #ll-slots-text { width:100%;box-sizing:border-box;background:var(--bg2);border:1px solid var(--border-input);border-radius:10px;color:var(--text);font:inherit;font-size:.9rem;padding:9px 11px;resize:vertical; }

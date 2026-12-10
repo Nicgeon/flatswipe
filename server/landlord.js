@@ -60,7 +60,7 @@ function init(db, { dbAll, dbGet, dbRun }) {
       stage_id INTEGER, auto_first INTEGER DEFAULT 0, ad_ids_json TEXT DEFAULT '[]', position INTEGER DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
-    -- Einstellungen je Vermieter: Unterschrift, Aufbewahrung (Monate nach Ende der Anzeige, 0 = aus)
+    -- Einstellungen je Vermieter: Unterschrift, Aufbewahrung (Monate ohne Aktivität, 0 = aus)
     CREATE TABLE IF NOT EXISTS ll_settings (
       user_id INTEGER PRIMARY KEY, signature TEXT DEFAULT '', retention_months INTEGER DEFAULT 6, templates_seeded INTEGER DEFAULT 0
     );
@@ -100,6 +100,33 @@ function init(db, { dbAll, dbGet, dbRun }) {
     if (stage && cur && stage.kind === 'open' && (cur.kind !== 'open' || cur.position >= stage.position)) stage = null;
     dbRun(`UPDATE ll_contacts SET last_message_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP${stage ? ', stage_id=?' : ''} WHERE id=?`,
       stage ? [stage.id, contact.id] : [contact.id]);
+  }
+
+  // ── Aufbewahrung ──
+  // Letzte Aktivität = jüngstes von letzter Nachricht, letzter Änderung, Anlage. Wer in einer Zusage-Stufe ist, bleibt.
+  const LAST_ACTIVITY = "MAX(COALESCE(c.last_message_at,''), COALESCE(c.updated_at,''), COALESCE(c.created_at,''))";
+  const NOT_WON = "COALESCE((SELECT kind FROM ll_stages s WHERE s.id = c.stage_id), 'open') <> 'won'";
+  function deleteContacts(ids) {
+    for (const id of ids) { dbRun('DELETE FROM ll_messages WHERE contact_id=?', [id]); dbRun('DELETE FROM ll_contacts WHERE id=?', [id]); }
+    return ids.length;
+  }
+  // Interessenten, die automatisch gelöscht würden (bzw. in `soonDays` Tagen fällig werden)
+  function expiredIds(uid, months, soonDays = 0) {
+    if (!months) return [];
+    return dbAll(`SELECT c.id FROM ll_contacts c WHERE c.user_id=? AND ${NOT_WON}
+                  AND ${LAST_ACTIVITY} < datetime('now', ?, ?)`, [uid, `-${months} months`, `+${soonDays} days`]).map(r => r.id);
+  }
+  function purgeExpired() {
+    let n = 0;
+    for (const { user_id } of dbAll('SELECT DISTINCT user_id FROM ll_contacts'))
+      n += deleteContacts(expiredIds(user_id, settingsOf(user_id).retention_months));
+    return n;
+  }
+  // Nach dem Ende einer Anzeige: alle Interessenten dieser Anzeige außer Zusage
+  function adCleanup(uid, adId, { run = false } = {}) {
+    const rows = dbAll(`SELECT c.id, ${NOT_WON} AS del FROM ll_contacts c WHERE c.user_id=? AND c.ad_id=?`, [uid, adId]);
+    const ids = rows.filter(r => r.del).map(r => r.id);
+    return { count: ids.length, kept: rows.length - ids.length, deleted: run ? deleteContacts(ids) : 0 };
   }
 
   // Stufen eines Vermieters (beim ersten Zugriff mit der Vorgabe angelegt)
@@ -174,7 +201,8 @@ function init(db, { dbAll, dbGet, dbRun }) {
     };
   }
 
-  return { stagesOf, adFor, importMessage, contactSummary, parse, settingsOf, templatesOf, renderFor, addReply };
+  return { stagesOf, adFor, importMessage, contactSummary, parse, settingsOf, templatesOf, renderFor, addReply,
+           deleteContacts, expiredIds, purgeExpired, adCleanup };
 }
 
 /**
@@ -280,8 +308,7 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, requireAuth, dataDir }) 
   app.delete('/api/ll/contacts/:id', guard, (req, res) => {
     const c = own('ll_contacts', req.params.id, req.session.userId);
     if (!c) return res.status(404).json({ error: 'Interessent nicht gefunden' });
-    dbRun('DELETE FROM ll_messages WHERE contact_id=?', [c.id]);
-    dbRun('DELETE FROM ll_contacts WHERE id=?', [c.id]);
+    ll.deleteContacts([c.id]);
     saveDb();
     res.json({ success: true });
   });
@@ -417,6 +444,100 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, requireAuth, dataDir }) 
     dbRun('DELETE FROM ll_stages WHERE id=?', [st.id]);
     saveDb();
     res.json({ success: true, stages: ll.stagesOf(uid), movedTo: fallback.name });
+  });
+
+  // ── Aufbewahrung ──
+  app.get('/api/ll/retention', guard, (req, res) => {
+    const uid = req.session.userId, months = ll.settingsOf(uid).retention_months;
+    res.json({ months, due_soon: ll.expiredIds(uid, months, 14).length });
+  });
+  app.get('/api/ll/ads/:id/cleanup', guard, (req, res) => {
+    const a = own('ll_ads', req.params.id, req.session.userId);
+    if (!a) return res.status(404).json({ error: 'Anzeige nicht gefunden' });
+    res.json(ll.adCleanup(req.session.userId, a.id));
+  });
+  app.post('/api/ll/ads/:id/cleanup', guard, (req, res) => {
+    const a = own('ll_ads', req.params.id, req.session.userId);
+    if (!a) return res.status(404).json({ error: 'Anzeige nicht gefunden' });
+    const r = ll.adCleanup(req.session.userId, a.id, { run: true });
+    saveDb();
+    res.json({ success: true, ...r });
+  });
+
+  // ── Export: Tabelle (CSV) und Druckansicht (für PDF) ──
+  // Auswahl: ids=1,2,3 (die gerade sichtbaren) oder alle; optional stage=<id>
+  function exportRows(uid, q) {
+    const stages = ll.stagesOf(uid);
+    const ids = String(q.ids || '').split(',').map(Number).filter(Boolean).slice(0, 5000);
+    let rows = dbAll('SELECT * FROM ll_contacts WHERE user_id=? ORDER BY COALESCE(last_message_at, created_at) DESC', [uid]);
+    if (ids.length) rows = rows.filter(c => ids.includes(c.id));
+    if (q.stage) rows = rows.filter(c => c.stage_id === Number(q.stage));
+    const ads = Object.fromEntries(dbAll('SELECT * FROM ll_ads WHERE user_id=?', [uid]).map(a => [a.id, a]));
+    return rows.map(c => ({ c, ad: ads[c.ad_id] || null, stage: stages.find(s => s.id === c.stage_id) || null,
+      profile: ll.parse(c.profile_json, {}), labels: ll.parse(c.labels_json, []) }));
+  }
+  const PROFILE_LABELS = { phone: 'Telefon', email: 'E-Mail', move_in: 'Einzug ab', persons: 'Personen', occupation: 'Beruf',
+    income: 'Nettoeinkommen', cost_coverage: 'Kostenübernahme', guarantor: 'Bürgschaft', pets: 'Haustiere', smoker: 'Raucher', children: 'Kinder' };
+  const DOC_LABELS = { schufa: 'SCHUFA', income_proof: 'Einkommensnachweise', rent_free: 'Mietschuldenfreiheit', id: 'Ausweis', self_disclosure: 'Selbstauskunft' };
+  const thumbText = t => t === 1 ? 'Daumen hoch' : t === -1 ? 'Daumen runter' : '';
+  const docsText = p => Object.keys(DOC_LABELS).filter(k => p.docs && p.docs[k]).map(k => DOC_LABELS[k]).join(', ');
+  const stamp = () => new Date().toISOString().slice(0, 10);
+
+  app.get('/api/ll/export.csv', guard, (req, res) => {
+    const uid = req.session.userId;
+    // Excel (deutsch): Semikolon, UTF-8 mit BOM; Formel-Injektion verhindern (=, +, -, @ am Anfang)
+    const cell = v => {
+      let t = String(v ?? '').replace(/\r\n?/g, '\n');
+      if (/^[=+\-@\t]/.test(t)) t = "'" + t;
+      return /[";\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+    };
+    const head = ['Name', 'Anzeige', 'Anzeigennummer', 'Stufe', 'Bewertung', 'Labels', ...Object.values(PROFILE_LABELS), 'Unterlagen', 'Notizen',
+      'Kanal', 'Nachrichten', 'Erste Nachricht', 'Letzte Nachricht'];
+    const lines = exportRows(uid, req.query).map(({ c, ad, stage, profile, labels }) => {
+      const m = dbGet("SELECT COUNT(*) AS n, MIN(sent_at) AS first, MAX(sent_at) AS last FROM ll_messages WHERE contact_id=?", [c.id]);
+      return [c.name, ad?.title, ad?.ad_ref, stage?.name, thumbText(c.thumb), labels.join(', '), ...Object.keys(PROFILE_LABELS).map(k => profile[k]),
+        docsText(profile), c.notes, { kleinanzeigen: 'Kleinanzeigen', email: 'E-Mail', manual: 'von Hand' }[c.channel] || c.channel, m.n, m.first, m.last];
+    });
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Content-Disposition', `attachment; filename="interessenten-${stamp()}.csv"`);
+    res.set('Cache-Control', 'no-store');
+    res.send('\ufeff' + [head, ...lines].map(r => r.map(cell).join(';')).join('\r\n') + '\r\n');
+  });
+
+  // Druckansicht: eigene Seite ohne App-Rahmen, "Drucken" → als PDF speichern
+  app.get('/api/ll/print', guard, (req, res) => {
+    const uid = req.session.userId;
+    const h = v => String(v ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+    const withMsgs = req.query.messages === '1';
+    const rows = exportRows(uid, req.query);
+    const body = rows.map(({ c, ad, stage, profile, labels }) => {
+      const facts = Object.entries(PROFILE_LABELS).filter(([k]) => profile[k]).map(([k, l]) => `<dt>${h(l)}</dt><dd>${h(profile[k])}</dd>`).join('');
+      const msgs = withMsgs ? dbAll('SELECT direction, body, sent_at FROM ll_messages WHERE contact_id=? ORDER BY sent_at, id', [c.id]) : [];
+      return `<section>
+        <h2>${h(c.name || 'Ohne Namen')}</h2>
+        <p class="meta">${[ad && (ad.title || ad.ad_ref), stage && stage.name, thumbText(c.thumb), labels.join(', ')].filter(Boolean).map(h).join(' · ')}</p>
+        ${facts ? `<dl>${facts}</dl>` : ''}
+        ${docsText(profile) ? `<p><b>Unterlagen:</b> ${h(docsText(profile))}</p>` : ''}
+        ${c.notes ? `<p class="notes"><b>Notizen:</b> ${h(c.notes)}</p>` : ''}
+        ${msgs.map(m => `<div class="msg ${m.direction}"><small>${m.direction === 'out' ? 'Du' : h(c.name || 'Interessent')} · ${h(m.sent_at)}</small>${h(m.body)}</div>`).join('')}
+      </section>`;
+    }).join('');
+    res.set('Cache-Control', 'no-store');
+    res.type('html').send(`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interessenten ${stamp()}</title><style>
+body{font:14px/1.45 system-ui,sans-serif;color:#111;background:#fff;max-width:820px;margin:24px auto;padding:0 16px}
+h1{font-size:20px;margin:0 0 4px} h2{font-size:16px;margin:0 0 2px} .meta{color:#555;margin:0 0 8px}
+section{border-top:1px solid #ccc;padding:14px 0;break-inside:avoid-page}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:2px 12px;margin:6px 0} dt{color:#555} dd{margin:0}
+.notes{white-space:pre-wrap} .msg{white-space:pre-wrap;border-left:3px solid #ddd;padding:4px 10px;margin:6px 0}
+.msg.out{border-color:#c9a227} .msg small{display:block;color:#777}
+.bar{display:flex;gap:8px;align-items:center;margin:8px 0 16px} button{font:inherit;padding:6px 12px;cursor:pointer}
+@media print{.bar{display:none} body{margin:0}}
+</style></head><body>
+<h1>Interessenten</h1><p class="meta">${rows.length} Einträge · Stand ${h(new Date().toLocaleString('de-DE', { timeZone: 'Europe/Berlin' }))}</p>
+<div class="bar"><button type="button" id="print">Drucken / als PDF speichern</button><span class="meta">Enthält persönliche Daten – vertraulich behandeln.</span></div>
+${body || '<p>Keine Einträge.</p>'}
+<script src="/js/ll-print.js"></script></body></html>`);
   });
 
   // ── Kleinanzeigen-Konto verbinden (ka-browser.js) ──

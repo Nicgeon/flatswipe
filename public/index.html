@@ -845,6 +845,7 @@
         <select id="ll-c-stage" aria-label="Stufe"></select>
         <button type="button" class="ll-thumb-btn up" data-thumb="1" aria-pressed="false" aria-label="Daumen hoch" title="Daumen hoch"><span class="i sm" data-icon="heart"></span></button>
         <button type="button" class="ll-thumb-btn down" data-thumb="-1" aria-pressed="false" aria-label="Daumen runter" title="Daumen runter"><span class="i sm" data-icon="x"></span></button>
+        <a class="icon-btn" id="ll-c-print" href="#" target="_blank" rel="noopener" aria-label="Drucken oder als PDF speichern" title="Drucken / PDF"><span class="i sm" data-icon="file"></span></a>
         <button type="button" class="icon-btn" id="ll-c-delete" aria-label="Interessent löschen" title="Löschen"><span class="i sm" data-icon="trash"></span></button>
       </div>
     </header>
@@ -959,6 +960,22 @@
     <div class="field-group"><label for="ll-ad-ref">Anzeigennummer bei Kleinanzeigen (optional)</label><input type="text" id="ll-ad-ref" maxlength="30" inputmode="numeric"></div>
     <button type="button" class="btn-primary" id="ll-ad-save">Speichern</button>
     <p class="form-error" id="ll-ad-error"></p>
+  </div>
+</div>
+
+<!-- Export -->
+<div id="ll-export-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="ll-export-title">
+    <div class="sheet-head"><h3 id="ll-export-title">Exportieren</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <p class="notify-sub" id="ll-export-scope"></p>
+    <div class="field-group"><label for="ll-export-stage">Stufe</label><select id="ll-export-stage"></select></div>
+    <label class="ll-check"><input type="checkbox" id="ll-export-msgs"> Nachrichten in die Druckansicht aufnehmen</label>
+    <div class="ll-export-actions">
+      <a class="btn-secondary" id="ll-export-csv" href="#" download>Tabelle (CSV)</a>
+      <a class="btn-primary" id="ll-export-print" href="#" target="_blank" rel="noopener">Druckansicht / PDF</a>
+    </div>
+    <p class="notify-sub">Die Datei enthält persönliche Angaben der Interessenten – bitte nur so lange aufbewahren, wie du sie brauchst.</p>
   </div>
 </div>
 

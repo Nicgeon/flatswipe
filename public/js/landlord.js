@@ -68,6 +68,7 @@
       <select id="ll-f-thumb" aria-label="Bewertung"><option value="">Alle</option><option value="1"${f.thumb === '1' ? ' selected' : ''}>Daumen hoch</option><option value="-1"${f.thumb === '-1' ? ' selected' : ''}>Daumen runter</option></select>
       <span class="ll-toolbar-gap"></span>
       <button type="button" class="btn-ghost compact" id="ll-stages-btn">${icon('sliders', 'sm')}Stufen</button>
+      <button type="button" class="btn-ghost compact" id="ll-export-btn">${icon('file', 'sm')}Export</button>
       <button type="button" class="btn-primary btn-compact" id="ll-add-btn">${icon('plus', 'sm')}Interessent</button>
     </div>`;
     if (!ll.contacts.length) {
@@ -103,6 +104,7 @@
       if (c) return openContact(Number(c.dataset.contact));
       if (e.target.closest('#ll-add-btn')) return openAddSheet();
       if (e.target.closest('#ll-stages-btn')) return openStagesSheet();
+      if (e.target.closest('#ll-export-btn')) return openExportSheet();
     });
     // Karten zwischen Spalten ziehen (Desktop)
     body.addEventListener('dragstart', e => { const c = e.target.closest('[data-contact]'); if (c) e.dataTransfer.setData('text/plain', c.dataset.contact); });
@@ -164,6 +166,7 @@
       `<label class="ll-doc"><input type="checkbox" data-doc="${k}"${docs[k] ? ' checked' : ''}> ${esc(label)}</label>`).join('')}</div>`;
     $id('ll-c-labels').innerHTML = c.labels.map(l => `<span class="ll-label">${esc(l)}<button type="button" data-unlabel="${esc(l)}" aria-label="Label ${esc(l)} entfernen">×</button></span>`).join('');
     $id('ll-c-notes').value = c.notes || '';
+    $id('ll-c-print').href = `/api/ll/print?ids=${c.id}&messages=1`;
     $id('ll-c-tpl').innerHTML = `<option value="">Vorlage einfügen …</option>` + tpl.list.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
     hydrateIcons($id('ll-contact'));
   }
@@ -279,6 +282,30 @@
     openContact(r.contact.id);
   }
 
+  // ── Export ────────────────────────────────────────────────
+  // Auswahl = die gerade sichtbaren Interessenten (Suche/Filter), optional nur eine Stufe
+  function openExportSheet() {
+    const list = visibleContacts(), all = list.length === ll.contacts.length;
+    $id('ll-export-scope').textContent = all ? (list.length === 1 ? '1 Interessent' : `Alle ${list.length} Interessenten`)
+      : `${list.length} von ${ll.contacts.length} Interessenten (aktuelle Suche und Filter)`;
+    $id('ll-export-stage').innerHTML = `<option value="">Alle Stufen</option>` + ll.stages.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
+    syncExport();
+    sheets.open('ll-export-sheet');
+  }
+  function syncExport() {
+    const list = visibleContacts();
+    const p = new URLSearchParams();
+    if (list.length !== ll.contacts.length) p.set('ids', list.map(c => c.id).join(',') || '0');
+    if ($id('ll-export-stage').value) p.set('stage', $id('ll-export-stage').value);
+    $id('ll-export-csv').href = '/api/ll/export.csv?' + p;
+    if ($id('ll-export-msgs').checked) p.set('messages', '1');
+    $id('ll-export-print').href = '/api/ll/print?' + p;
+  }
+  function bindExport() {
+    $id('ll-export-stage').addEventListener('change', syncExport);
+    $id('ll-export-msgs').addEventListener('change', syncExport);
+  }
+
   // ── Stufen anpassen ───────────────────────────────────────
   function openStagesSheet() { renderStages(); sheets.open('ll-stages-sheet'); }
   function renderStages() {
@@ -325,7 +352,7 @@
 
   // ── Anzeigen ──────────────────────────────────────────────
   async function loadAds() {
-    const d = await api('/api/ll/overview');
+    const [d, ret] = await Promise.all([api('/api/ll/overview'), api('/api/ll/retention')]);
     if (d.error) { $id('ll-ads-body').innerHTML = `<p class="form-error">${esc(d.error)}</p>`; return; }
     Object.assign(ll, { stages: d.stages, ads: d.ads, contacts: d.contacts });
     const per = (adId, kind) => ll.contacts.filter(c => c.ad_id === adId && (stageById(c.stage_id) || {}).kind === kind).length;
@@ -340,11 +367,31 @@
           <button type="button" class="btn-ghost compact" data-ad-slots>Termine${slotCount(a) ? ` (${slotCount(a)})` : ''}</button>
           <select data-ad-status aria-label="Status">${Object.entries(STATUS).map(([k, l]) => `<option value="${k}"${a.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
           <input type="text" data-ad-folder value="${esc(a.folder || '')}" placeholder="Ordner" maxlength="40" aria-label="Ordner">
+          ${a.status === 'closed' && a.contacts ? `<button type="button" class="btn-ghost compact" data-ad-cleanup>Interessenten löschen</button>` : ''}
           ${a.ad_ref ? `<a class="icon-btn" href="https://www.kleinanzeigen.de/s-anzeige/${encodeURIComponent(a.ad_ref)}" target="_blank" rel="noopener" aria-label="Bei Kleinanzeigen öffnen">${icon('external', 'sm')}</a>` : ''}
         </div>`).join('')}</div>`).join('')
       : `<div class="empty-state"><div class="empty-icon i" data-icon="home"></div><p>Noch keine Anzeigen.</p>
-         <p class="empty-sub">Anzeigen kommen mit den Nachrichten automatisch dazu. Du kannst sie auch selbst eintragen.</p></div>`);
+         <p class="empty-sub">Anzeigen kommen mit den Nachrichten automatisch dazu. Du kannst sie auch selbst eintragen.</p></div>`)
+      + `<div class="section-label">Aufbewahrung</div>
+      <div class="ll-retention">
+        <label for="ll-retention">Interessenten automatisch löschen</label>
+        <select id="ll-retention">${[[0, 'nie'], [1, 'nach 1 Monat'], [3, 'nach 3 Monaten'], [6, 'nach 6 Monaten'], [12, 'nach 12 Monaten'], [24, 'nach 24 Monaten']]
+          .map(([m, l]) => `<option value="${m}"${m === ret.months ? ' selected' : ''}>${l} ohne Aktivität</option>`).join('')}</select>
+        <p class="notify-sub">Gelöscht werden Nachrichten, Profil und Notizen. Wer in einer Zusage-Stufe ist (z. B. dein neuer Mieter), bleibt erhalten.
+          Ist eine Anzeige abgeschlossen, kannst du ihre Interessenten auch sofort löschen.${ret.due_soon ? ` <b>${ret.due_soon} Interessent${ret.due_soon === 1 ? '' : 'en'} ${ret.due_soon === 1 ? 'wird' : 'werden'} in den nächsten 14 Tagen gelöscht.</b>` : ''}</p>
+      </div>`;
     hydrateIcons($id('ll-ads-body'));
+  }
+  // Anzeige abgeschlossen → Interessenten (außer Zusage) löschen?
+  async function offerCleanup(ad, { always = false } = {}) {
+    const info = await api(`/api/ll/ads/${ad.id}/cleanup`);
+    if (info.error) return toast('❌ ' + info.error);
+    if (!info.count) { if (always) toast('Nichts zu löschen – nur Zusagen übrig'); return; }
+    const kept = info.kept ? `\n${info.kept} mit Zusage ${info.kept === 1 ? 'bleibt' : 'bleiben'} erhalten.` : '';
+    if (!confirm(`„${ad.title || 'Anzeige'}“ ist abgeschlossen. ${info.count} Interessent${info.count === 1 ? '' : 'en'} mit Nachrichten, Profil und Notizen jetzt löschen?${kept}`)) return;
+    const r = await api(`/api/ll/ads/${ad.id}/cleanup`, { method: 'POST' });
+    if (r.error) return toast('❌ ' + r.error);
+    toast(`🗑️ ${r.deleted} gelöscht`);
   }
   const slotCount = a => String(a.viewing_slots || '').split('\n').filter(l => l.trim()).length;
   let slotsAd = null;
@@ -356,9 +403,19 @@
       const patch = e.target.matches('[data-ad-status]') ? { status: e.target.value } : e.target.matches('[data-ad-folder]') ? { folder: e.target.value } : null;
       if (!patch) return;
       const r = await api(`/api/ll/ads/${row.dataset.ad}`, { method: 'PATCH', body: patch });
-      if (r.error) toast('❌ ' + r.error); else loadAds();
+      if (r.error) return toast('❌ ' + r.error);
+      if (patch.status === 'closed') await offerCleanup(r.ad);
+      loadAds();
     });
-    body.addEventListener('click', e => {
+    body.addEventListener('change', async e => {
+      if (e.target.id !== 'll-retention') return;
+      const r = await api('/api/ll/settings', { method: 'PATCH', body: { retention_months: Number(e.target.value) } });
+      if (r.error) return toast('❌ ' + r.error);
+      toast('✓ Gespeichert'); loadAds();
+    });
+    body.addEventListener('click', async e => {
+      const cl = e.target.closest('[data-ad-cleanup]');
+      if (cl) { await offerCleanup(adById(Number(cl.closest('[data-ad]').dataset.ad)), { always: true }); return loadAds(); }
       const sl = e.target.closest('[data-ad-slots]');
       if (sl) {
         slotsAd = adById(Number(sl.closest('[data-ad]').dataset.ad));
@@ -596,7 +653,7 @@
   }
 
   // ── Start ─────────────────────────────────────────────────
-  bindInbox(); bindContact(); bindStages(); bindAds(); bindTemplates(); bindKa();
+  bindInbox(); bindContact(); bindStages(); bindAds(); bindTemplates(); bindExport(); bindKa();
   $id('ll-add-save').addEventListener('click', saveAdd);
   nav.register({ el: $id('ll-contact'), isOpen: () => $id('ll-contact').style.display === 'flex', close: closeContact });
   let lastDesktop = isDesktop();

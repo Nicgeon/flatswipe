@@ -68,5 +68,25 @@ let fails = 0; const ok = (c, m) => { console.log((c ? '✓ ' : '✗ ') + m); if
 
   // isolation: another landlord gets their own starter templates, nothing auto
   ok(ll.templatesOf(8).every(t => !t.auto_first) && ll.templatesOf(8).length === 3, 'other landlord: own templates');
+  // retention: inactive longer than the period → deleted, except "Zusage"; 0 = never
+  const R = 9, rs = ll.stagesOf(R), won = rs.find(s => s.kind === 'won').id;
+  const mk = (conv, ago, stageId) => {
+    const id = ll.importMessage(R, msg(conv, { sent_at: '2020-01-01 00:00:00' })).contactId;
+    db.run(`UPDATE ll_contacts SET last_message_at=datetime('now', ?), updated_at=datetime('now', ?), created_at=datetime('now', ?)${stageId ? ', stage_id=' + stageId : ''} WHERE id=?`,
+      [ago, ago, ago, id]);
+    return id;
+  };
+  const old = mk('r1', '-200 days'), oldWon = mk('r2', '-400 days', won), fresh = mk('r3', '-10 days'), soon = mk('r4', '-175 days');
+  const exists = id => !!dbGet('SELECT id FROM ll_contacts WHERE id=?', [id]);
+  ok(JSON.stringify(ll.expiredIds(R, 6, 14).sort()) === JSON.stringify([old, soon].sort()), 'due within 14 days: the old one and the one about to expire');
+  ll.purgeExpired();
+  ok(!exists(old) && exists(oldWon) && exists(fresh) && exists(soon), 'purge: inactive > 6 months deleted, "Zusage" and recent ones kept');
+  ok(!dbGet('SELECT id FROM ll_messages WHERE contact_id=?', [old]), 'messages of deleted contacts are gone');
+  db.run('UPDATE ll_settings SET retention_months=0 WHERE user_id=?', [R]);
+  db.run("UPDATE ll_contacts SET updated_at=datetime('now','-3 years'), last_message_at=datetime('now','-3 years') WHERE id=?", [fresh]);
+  ll.purgeExpired();
+  ok(exists(fresh), 'retention "never" → nothing deleted');
+  ok(dbGet('SELECT COUNT(*) AS n FROM ll_contacts WHERE user_id=7').n > 0, 'other landlords untouched');
+
   if (fails) console.log(`${fails} FAILS`);
 })().catch(e => { console.log('ERR', e && (e.stack || e.message || e)); process.exit(1); });
