@@ -17,6 +17,8 @@ name: Container-Image
 #
 # Von Hand: Actions-Tab → "Container-Image" → "Run workflow" baut den gewählten
 # Branch mit der Version aus package.json als :vX.Y.Z und :latest.
+# Mit "Test-Tag" (z. B. test) stattdessen NUR :test und :test-vermieter –
+# zum Ausprobieren eines Branches, ohne :latest oder eine Version zu überschreiben.
 # Keine Secrets nötig: angemeldet wird mit dem GITHUB_TOKEN des Workflows.
 # Beim ersten Veröffentlichen ist das Paket privat – unter Packages → flatswipe →
 # Package settings einmal auf "Public" stellen.
@@ -28,6 +30,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Test-Tag (leer = Version + latest). Gebaut wird nur :<tag> und :<tag>-vermieter'
+        required: false
+        default: ''
 
 concurrency:
   group: docker-publish
@@ -52,10 +59,20 @@ jobs:
           EVENT: ${{ github.event_name }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           PRERELEASE: ${{ github.event.release.prerelease }}
+          TEST_TAG: ${{ inputs.tag }}
         run: |
           PKG=$(node -p "require('./package.json').version")
           LATEST=true
           BETA=false
+          CUSTOM=""
+          if [ "$EVENT" = "workflow_dispatch" ] && [ -n "$TEST_TAG" ]; then
+            if ! [[ "$TEST_TAG" =~ ^[a-z0-9][a-z0-9._-]{0,40}$ ]] || [[ "$TEST_TAG" =~ ^(latest|beta|v[0-9].*)$ ]]; then
+              echo "::error::Test-Tag '$TEST_TAG' ist ungültig (Kleinbuchstaben, Ziffern, . _ -; nicht latest/beta/vX…)."
+              exit 1
+            fi
+            CUSTOM="$TEST_TAG"
+            LATEST=false
+          fi
           if [ "$EVENT" = "release" ]; then
             if ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               echo "::error::Release-Tag '$RELEASE_TAG' hat nicht das Format vX.Y.Z – es wird kein Image gebaut."
@@ -72,6 +89,8 @@ jobs:
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
           echo "beta=$BETA" >> "$GITHUB_OUTPUT"
+          echo "custom=$CUSTOM" >> "$GITHUB_OUTPUT"
+          if [ -n "$CUSTOM" ]; then echo "::notice::Baue nur :$CUSTOM und :$CUSTOM-vermieter."; exit 0; fi
           echo "::notice::Baue :v$V$([ "$LATEST" = true ] && echo ' und :latest')$([ "$BETA" = true ] && echo ' und :beta')."
 
       - name: Anmelden bei ghcr.io
@@ -94,9 +113,10 @@ jobs:
           images: ${{ env.IMAGE }}
           flavor: latest=false
           tags: |
-            type=raw,value=v${{ steps.ver.outputs.version }}
+            type=raw,value=v${{ steps.ver.outputs.version }},enable=${{ steps.ver.outputs.custom == '' }}
             type=raw,value=latest,enable=${{ steps.ver.outputs.latest == 'true' }}
             type=raw,value=beta,enable=${{ steps.ver.outputs.beta == 'true' }}
+            type=raw,value=${{ steps.ver.outputs.custom }},enable=${{ steps.ver.outputs.custom != '' }}
 
       - name: Build und Push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -118,9 +138,10 @@ jobs:
             latest=false
             suffix=-vermieter
           tags: |
-            type=raw,value=v${{ steps.ver.outputs.version }}
+            type=raw,value=v${{ steps.ver.outputs.version }},enable=${{ steps.ver.outputs.custom == '' }}
             type=raw,value=latest,enable=${{ steps.ver.outputs.latest == 'true' }}
             type=raw,value=beta,enable=${{ steps.ver.outputs.beta == 'true' }}
+            type=raw,value=${{ steps.ver.outputs.custom }},enable=${{ steps.ver.outputs.custom != '' }}
 
       - name: Build und Push (Vermieter-Variante mit Chromium)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
