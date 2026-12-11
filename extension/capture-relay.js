@@ -1,7 +1,10 @@
 /*
- * Flatswipe – Brücke zwischen der Kleinanzeigen-Seite (capture-main.js) und der Erweiterung.
- * Gibt Aufzeichnungen nur weiter, wenn im Erweiterungs-Menü "Aufzeichnen" an ist.
- * Sammelt dazu Namen von Seitenelementen rund um den Chat (nur class/id/data-testid, keine Texte).
+ * Flatswipe – auf der Kleinanzeigen-Nachrichtenseite, getrennt von den Skripten der Seite.
+ * Liest nur mit und verändert an der Seite nichts:
+ * - Ladeliste des Browsers (welche Adressen die Seite abgerufen hat, ohne IDs und Inhalte)
+ * - Namen von Seitenelementen rund um den Chat (nur class/id/data-testid, keine Texte)
+ * - leitet weiter, was capture-main.js meldet (das läuft nur, solange "Aufzeichnen" an ist)
+ * Weitergegeben wird nur, solange im Erweiterungs-Menü "Aufzeichnen" an ist.
  */
 (() => {
   const ext = globalThis.browser || globalThis.chrome;
@@ -9,15 +12,43 @@
   let held = [];
   const PAT = /conversation|message|chat|nachricht|inbox|thread|reply|antwort|send|senden|textarea|composer/i;
   const keyOk = k => (/@|\d{5,}|^[0-9a-f-]{12,}$/i.test(k) ? null : String(k).slice(0, 60));
-  const page = () => location.pathname + (location.search ? '?' + [...new URLSearchParams(location.search).keys()].join('&') : '');
+  // Firefox: Iteratoren von URLSearchParams lassen sich hier nicht mit [...] durchlaufen → forEach
+  const paramNames = sp => { const out = []; sp.forEach((_, k) => out.push(k)); return out; };
+  const page = () => { try { return location.pathname + (location.search ? '?' + paramNames(new URLSearchParams(location.search)).join('&') : ''); } catch (_) { return location.pathname; } };
   const toExt = msg => { try { ext.runtime.sendMessage(msg).catch(() => {}); } catch (_) {} };
 
+  // Ladeliste – gleiche Bereinigung wie in capture-main.js
+  const SKIP = /\.(js|mjs|css|png|jpe?g|gif|webp|svg|woff2?|ttf|ico|map)(\?|$)/i;
+  const qKey = k => (/@|\d{5,}|^[0-9a-f-]{12,}$/i.test(k) ? ':key' : String(k).slice(0, 60));
+  function scrubUrl(u) {
+    try {
+      const url = new URL(u, location.href);
+      const path = url.pathname.split('/').map(seg => (/@/.test(seg) ? ':email' : /\d{4,}|^[0-9a-z_-]{16,}$/i.test(seg) && /\d/.test(seg) ? ':id' : seg.replace(/\d{5,}/g, ':id'))).join('/');
+      const keys = paramNames(url.searchParams).map(qKey);
+      return `${url.origin}${path}${keys.length ? '?' + keys.join('&') : ''}`;
+    } catch (_) { return '?'; }
+  }
+  const RES_TYPES = /^(fetch|xmlhttprequest|beacon)$/;
+  const loaded = new Map();                   // Adresse → Art (pro Seite nur einmal)
+  const resEntry = e => {
+    if (!RES_TYPES.test(e.initiatorType) || SKIP.test(e.name)) return;
+    const url = scrubUrl(e.name), key = e.initiatorType + ' ' + url;
+    if (loaded.has(key)) return;
+    loaded.set(key, { kind: 'res', method: e.initiatorType, url, status: e.responseStatus || 0, reqHeaders: [], reqType: '', req: 'leer', resType: '', res: 'leer' });
+    if (recording) { toExt({ type: 'capture', cap: loaded.get(key), page: page() }); sendLoadStats(); }
+  };
+  const sendLoadStats = () => {
+    let sw = 0; try { sw = navigator.serviceWorker && navigator.serviceWorker.controller ? 1 : 0; } catch (_) {}
+    toExt({ type: 'stats', stats: { geladen: loaded.size, service_worker: sw }, page: page() });
+  };
+  try { new PerformanceObserver(l => l.getEntries().forEach(resEntry)).observe({ type: 'resource', buffered: true }); } catch (_) {}
+
   function setRecording(on) {
-    const was = recording;
     recording = !!on;
     if (recording) {
       held.forEach(toExt);
-      if (was === false) window.postMessage({ __flatswipe: 'replay' }, location.origin);   // erst jetzt eingeschaltet
+      for (const cap of loaded.values()) toExt({ type: 'capture', cap, page: page() });   // bisher Geladenes nachreichen
+      sendLoadStats();
       domSoon();
     }
     held = [];

@@ -134,6 +134,22 @@ async function sendDiagnose() {
   return r;
 }
 
+// Mitlauschen in der Seite (capture-main.js) nur, solange "Aufzeichnen" an ist –
+// sonst bleibt die Kleinanzeigen-Seite unverändert. Wirkt ab dem nächsten Laden der Seite.
+const MAIN_ID = 'flatswipe-capture';
+async function syncCapture() {
+  const { recording } = await get('recording');
+  try {
+    const have = await ext.scripting.getRegisteredContentScripts({ ids: [MAIN_ID] });
+    if (recording && !have.length) {
+      await ext.scripting.registerContentScripts([{ id: MAIN_ID, matches: ['https://www.kleinanzeigen.de/m-nachrichten*'], js: ['capture-main.js'],
+                                                    runAt: 'document_start', world: 'MAIN', persistAcrossSessions: false }]);
+    } else if (!recording && have.length) {
+      await ext.scripting.unregisterContentScripts({ ids: [MAIN_ID] });
+    }
+  } catch (e) { await set({ lastError: 'Aufzeichnen: ' + e.message }); }
+}
+
 // Aufzeichnungen kommen schnell hintereinander – nacheinander speichern, sonst gehen welche verloren
 let queue = Promise.resolve();
 const serial = fn => (queue = queue.then(fn, fn));
@@ -155,6 +171,9 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   run().then(result => sendResponse({ ok: true, result }), e => sendResponse({ ok: false, error: e.message }));
   return true;
 });
+
+ext.storage.onChanged.addListener(ch => { if (ch.recording) serial(syncCapture); });
+serial(syncCapture);
 
 ext.alarms.onAlarm.addListener(a => { if (a.name === ALARM) tick(); });
 ext.runtime.onStartup && ext.runtime.onStartup.addListener(() => { schedule(); });

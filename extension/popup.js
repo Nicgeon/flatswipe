@@ -28,12 +28,14 @@ async function render() {
   $('recording').checked = !!s.recording;
   const n = (s.captures || []).length, d = (s.dom || []).length;
   $('captured').textContent = n || d ? `Aufgezeichnet: ${n} Anfrage${n === 1 ? '' : 'n'}, ${d} Seitenelemente`
-    : s.recording ? 'Noch nichts aufgezeichnet – jetzt die Nachrichten bei Kleinanzeigen öffnen.'
+    : s.recording ? 'Noch nichts aufgezeichnet – jetzt die Nachrichten bei Kleinanzeigen öffnen (ist die Seite schon offen: neu laden).'
     : s.diagnoseSent ? `✓ ${when(s.diagnoseSent)} an Flatswipe gesendet (${s.diagnoseCount || 0} Anfragen) – dort unter „Diagnose“ zu sehen.` : '';
   const st2 = Object.values(s.statsByPage || {});
   const seen = st2.reduce((a, x) => a + (x.fetch || 0) + (x.xhr || 0) + (x.ws || 0), 0), loaded = st2.reduce((a, x) => a + (x.geladen || 0), 0);
-  $('seen').textContent = !s.recording && !n ? '' : st2.length ? `Seitenskript aktiv auf ${st2.length} Seite${st2.length === 1 ? '' : 'n'} · ${seen} Anfragen gesehen, ${loaded} in der Ladeliste`
+  const active = st2.filter(x => x.aktiv);
+  $('seen').textContent = !s.recording && !n ? '' : active.length ? `Seitenskript aktiv auf ${active.length} Seite${active.length === 1 ? '' : 'n'} · ${seen} Anfragen gesehen, ${loaded} in der Ladeliste`
     : n || d ? 'Seitenskript hat sich noch nicht gemeldet – Nachrichtenseite neu laden.' : '';
+  // Seitenskript = capture-main.js (Zähler „aktiv“); die Ladeliste allein zählt nicht dazu
   $('perm').hidden = await hasAccess();
   $('send').disabled = !n && !d && !st2.length;
   if (s.lastError) err(s.lastError);

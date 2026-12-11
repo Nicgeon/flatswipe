@@ -72,26 +72,34 @@ const EXT = path.join(__dirname, '..', '..', 'extension');
 
     // ohne "Aufzeichnen" wird nichts gesammelt
     const ka = await ctx.newPage();
-    await ka.goto('https://www.kleinanzeigen.de/m-nachrichten.html');
+    await ka.goto('https://www.kleinanzeigen.de/m-nachrichten.html?conversationId=abcdef1234567890');
     await ka.waitForFunction(() => document.body.dataset.list && document.body.dataset.sent, null, { timeout: 8000 });
     ok((await ka.textContent('#out')) === PERSON, 'Kleinanzeigen page works normally with the extension');
     await ka.waitForTimeout(500);
     ok(!((await sw.evaluate(() => chrome.storage.local.get('captures'))).captures || []).length, 'not recording → nothing captured');
+    ok(await ka.evaluate(() => ['fetch', 'WebSocket', 'Worker'].every(n => /\[native code\]/.test(Function.prototype.toString.call(window[n])))
+                               && /\[native code\]/.test(Function.prototype.toString.call(XMLHttpRequest.prototype.open)) && !('__flatswipeCapture' in window)),
+       'not recording → the Kleinanzeigen page is left completely unchanged');
 
     // aufzeichnen
     ok(await popup.isHidden('#perm'), 'access to kleinanzeigen.de granted → no permission prompt in the menu');
     await popup.check('#recording');
-    await popup.waitForFunction(() => /Seitenskript aktiv auf 1 Seite/.test(document.getElementById('seen').textContent), null, { timeout: 8000 });
-    ok((await sw.evaluate(() => chrome.storage.local.get('captures'))).captures.some(c => c.kind === 'res'), 'switched on after the page loaded → page reports what it already loaded');
+    await sw.evaluate(() => new Promise(res => { const t = setInterval(() => chrome.storage.local.get('captures').then(s => { if ((s.captures || []).some(c => c.kind === 'res')) { clearInterval(t); res(); } }), 100); setTimeout(res, 6000); }));
+    ok((await sw.evaluate(() => chrome.storage.local.get('captures'))).captures.some(c => c.kind === 'res'), 'switched on after the page loaded → load list of the open page is reported');
+    ok(await ka.evaluate(() => /\[native code\]/.test(Function.prototype.toString.call(window.fetch))), 'switching on does not touch an already open page');
     await popup.click('#clear'); await popup.waitForTimeout(200);
     await ka.reload();
     await ka.waitForFunction(() => document.body.dataset.list && document.body.dataset.sent, null, { timeout: 8000 });
     await popup.waitForFunction(() => /Aufgezeichnet: [1-9]/.test(document.getElementById('captured').textContent), null, { timeout: 8000 });
+    await popup.waitForFunction(() => /Seitenskript aktiv auf 1 Seite/.test(document.getElementById('seen').textContent), null, { timeout: 8000 });
+    ok(true, 'after reload the page script runs (only while recording)');
     ok(true, 'recording: popup counts the captured requests');
     await ka.waitForTimeout(3000);                               // Seitenelemente (nach 2,5 s)
     await popup.click('#send');
     await popup.waitForFunction(() => /an Flatswipe gesendet \([1-9]\d* Anfragen\)/.test(document.getElementById('captured').textContent), null, { timeout: 8000 });
     ok(!(await popup.isChecked('#recording')), 'sent → recording switched off');
+    await ka.waitForTimeout(300); await ka.reload(); await ka.waitForFunction(() => document.body.dataset.list, null, { timeout: 8000 });
+    ok(await ka.evaluate(() => /\[native code\]/.test(Function.prototype.toString.call(window.fetch)) && !('__flatswipeCapture' in window)), 'recording off again → page script no longer injected');
 
     const dg = (await api('GET', '/api/ll/ka')).connection.diagnose;
     const list = dg.captures.find(c => /gateway\.kleinanzeigen\.de\/messagebox\/api\/users\/:id\/conversations\?page&size$/.test(c.url));
@@ -101,6 +109,7 @@ const EXT = path.join(__dirname, '..', '..', 'extension');
     ok(send && send.url === 'https://www.kleinanzeigen.de/api/conversations/:id/messages' && send.reqType === 'json' && send.req.message === 'string' && send.status === 201,
        'sending a message: shape of the request body');
     ok(dg.dom.includes('conversation-list') && dg.dom.includes('message-composer'), 'page element names included');
+    ok(dg.pages.includes('/m-nachrichten.html?conversationId'), 'page with an open conversation: parameter names only ' + JSON.stringify(dg.pages));
     ok(dg.captures.some(c => c.kind === 'fetch' && c.url === 'https://gateway.kleinanzeigen.de/messagebox/api/users/:id/unread?u'), 'fetch with a URL object is captured too');
     ok(dg.captures.some(c => c.kind === 'res' && c.method === 'BEACON' && c.url === 'https://www.kleinanzeigen.de/api/track/:id'), 'requests that bypass fetch/XHR come from the browser load list');
     ok(!dg.captures.some(c => c.kind === 'res' && /conversations/.test(c.url)), 'no duplicate load-list entry for already captured requests');

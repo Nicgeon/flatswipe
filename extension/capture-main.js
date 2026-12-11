@@ -2,7 +2,8 @@
  * Flatswipe – Diagnose auf der Kleinanzeigen-Nachrichtenseite (läuft in der Seite selbst).
  * Schaut nur zu, welche Anfragen die Seite ohnehin macht, und gibt davon NUR den Aufbau weiter:
  * Adresse ohne IDs und ohne Werte, Namen der Kopfzeilen, Feldnamen und Typen. Keine Inhalte.
- * Ob überhaupt aufgezeichnet wird, entscheidet capture-relay.js (Schalter im Erweiterungs-Menü).
+ * Wird NUR eingesetzt, solange im Erweiterungs-Menü "Aufzeichnen" an ist (background.js meldet es
+ * dann an) – sonst bleibt die Kleinanzeigen-Seite völlig unverändert.
  * Verändert keine Anfrage und schickt selbst nichts an Kleinanzeigen.
  */
 (() => {
@@ -49,7 +50,7 @@
   // als Text weitergeben: Firefox reicht Objekte aus der Seite nicht zuverlässig an die Erweiterung durch
   const post = cap => { try { window.postMessage({ __flatswipe: 'cap', json: JSON.stringify(cap) }, location.origin); } catch (_) {} };
   // Zähler (nur Zahlen) – zeigen in der Diagnose, ob dieses Skript lief und was es gesehen hat
-  const stats = { aktiv: 1, fetch: 0, xhr: 0, ws: 0, geladen: 0, uebersprungen: 0, adresse_als_objekt: 0, worker: 0, service_worker: 0 };
+  const stats = { aktiv: 1, fetch: 0, xhr: 0, ws: 0, uebersprungen: 0, adresse_als_objekt: 0 };
   let statsSent = '';
   const postStats = force => { try { const j = JSON.stringify(stats); if (force || j !== statsSent) { statsSent = j; window.postMessage({ __flatswipe: 'stats', json: j }, location.origin); } } catch (_) {} };
   setInterval(postStats, 3000);
@@ -135,30 +136,5 @@
     Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
   }
 
-  // Worker: Anfragen darin sehen wir nicht – aber zählen, dass es sie gibt
-  for (const name of ['Worker', 'SharedWorker']) {
-    const W = window[name];
-    if (!W) continue;
-    window[name] = function () { stats.worker++; return new W(...arguments); };
-    window[name].prototype = W.prototype;
-  }
-  try { if (navigator.serviceWorker && navigator.serviceWorker.controller) stats.service_worker = 1; } catch (_) {}
-
-  // Ladeliste des Browsers: erfasst auch Anfragen, die an den Umleitungen oben vorbeigehen
-  // (nur Adresse ohne IDs und Art der Anfrage, keine Inhalte)
-  const RES_TYPES = /^(fetch|xmlhttprequest|beacon)$/;
-  const resEntry = e => {
-    if (!RES_TYPES.test(e.initiatorType) || SKIP.test(e.name)) return;
-    stats.geladen++;
-    post({ kind: 'res', method: e.initiatorType, url: scrubUrl(e.name), status: e.responseStatus || 0, reqHeaders: [], reqType: '', req: 'leer', resType: '', res: 'leer' });
-  };
-  try { new PerformanceObserver(l => l.getEntries().forEach(resEntry)).observe({ type: 'resource', buffered: true }); } catch (_) {}
-
-  // Aufzeichnen wurde erst später eingeschaltet → bisher Geladenes und Zähler noch einmal schicken
-  window.addEventListener('message', e => {
-    if (e.source !== window || !e.data || e.data.__flatswipe !== 'replay') return;
-    try { stats.geladen = 0; performance.getEntriesByType('resource').forEach(resEntry); } catch (_) {}
-    postStats(true);
-  });
   postStats(true);
 })();
