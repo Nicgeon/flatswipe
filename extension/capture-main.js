@@ -46,7 +46,22 @@
       return Object.keys(h);
     } catch (_) { return []; }
   }
-  const post = cap => { try { window.postMessage({ __flatswipe: 'cap', cap }, location.origin); } catch (_) {} };
+  // als Text weitergeben: Firefox reicht Objekte aus der Seite nicht zuverlässig an die Erweiterung durch
+  const post = cap => { try { window.postMessage({ __flatswipe: 'cap', json: JSON.stringify(cap) }, location.origin); } catch (_) {} };
+  // Zähler (nur Zahlen) – zeigen in der Diagnose, ob dieses Skript lief und was es gesehen hat
+  const stats = { aktiv: 1, fetch: 0, xhr: 0, ws: 0, geladen: 0, uebersprungen: 0, adresse_als_objekt: 0, worker: 0, service_worker: 0 };
+  let statsSent = '';
+  const postStats = force => { try { const j = JSON.stringify(stats); if (force || j !== statsSent) { statsSent = j; window.postMessage({ __flatswipe: 'stats', json: j }, location.origin); } } catch (_) {} };
+  setInterval(postStats, 3000);
+  const urlOf = input => {
+    try {
+      if (typeof input === 'string') return input;
+      stats.adresse_als_objekt++;
+      if (input instanceof URL) return input.href;
+      if (input && typeof input.url === 'string') return input.url;       // Request
+      return String(input || '');
+    } catch (_) { return ''; }
+  };
   async function resShape(contentType, readText) {
     if (!/json/i.test(contentType || '')) return [String(contentType || '').split(';')[0], 'kein JSON'];
     try { return ['json', shape(JSON.parse(await readText()))]; } catch (_) { return ['json', 'unbekannt']; }
@@ -57,8 +72,10 @@
   window.fetch = function (input, init) {
     const p = origFetch.apply(this, arguments);
     try {
-      const url = typeof input === 'string' ? input : input && input.url;
-      if (url && !SKIP.test(url)) {
+      stats.fetch++;
+      const url = urlOf(input);
+      if (!url || SKIP.test(url)) stats.uebersprungen++;
+      else {
         const method = (init && init.method) || (input && input.method) || 'GET';
         const [reqType, req] = bodyShape(init && init.body);
         const reqHeaders = headerNames((init && init.headers) || (input && input.headers));
@@ -78,7 +95,9 @@
   XMLHttpRequest.prototype.send = function (body) {
     try {
       const fs = this.__fs;
-      if (fs && !SKIP.test(fs.url)) {
+      stats.xhr++;
+      if (!fs || SKIP.test(fs.url)) stats.uebersprungen++;
+      else {
         const [reqType, req] = bodyShape(body);
         this.addEventListener('loadend', async () => {
           try {
@@ -97,10 +116,12 @@
   if (WS) {
     window.WebSocket = function (url, protocols) {
       const ws = protocols === undefined ? new WS(url) : new WS(url, protocols);
+      stats.ws++;
       try {
         let n = 0;
         const rec = (dir, data) => {
-          if (n++ > 20 || typeof data !== 'string') return;
+          if (n++ > 20) return;
+          if (typeof data !== 'string') { post({ kind: 'ws', method: dir, url: scrubUrl(url), status: 0, reqHeaders: [], reqType: '', req: 'leer', resType: 'ws', res: 'binär' }); return; }
           let res = 'Text'; try { res = shape(JSON.parse(data)); } catch (_) {}
           post({ kind: 'ws', method: dir, url: scrubUrl(url), status: 0, reqHeaders: [], reqType: '', req: 'leer', resType: 'ws', res });
         };
@@ -113,4 +134,31 @@
     window.WebSocket.prototype = WS.prototype;
     Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
   }
+
+  // Worker: Anfragen darin sehen wir nicht – aber zählen, dass es sie gibt
+  for (const name of ['Worker', 'SharedWorker']) {
+    const W = window[name];
+    if (!W) continue;
+    window[name] = function () { stats.worker++; return new W(...arguments); };
+    window[name].prototype = W.prototype;
+  }
+  try { if (navigator.serviceWorker && navigator.serviceWorker.controller) stats.service_worker = 1; } catch (_) {}
+
+  // Ladeliste des Browsers: erfasst auch Anfragen, die an den Umleitungen oben vorbeigehen
+  // (nur Adresse ohne IDs und Art der Anfrage, keine Inhalte)
+  const RES_TYPES = /^(fetch|xmlhttprequest|beacon)$/;
+  const resEntry = e => {
+    if (!RES_TYPES.test(e.initiatorType) || SKIP.test(e.name)) return;
+    stats.geladen++;
+    post({ kind: 'res', method: e.initiatorType, url: scrubUrl(e.name), status: e.responseStatus || 0, reqHeaders: [], reqType: '', req: 'leer', resType: '', res: 'leer' });
+  };
+  try { new PerformanceObserver(l => l.getEntries().forEach(resEntry)).observe({ type: 'resource', buffered: true }); } catch (_) {}
+
+  // Aufzeichnen wurde erst später eingeschaltet → bisher Geladenes und Zähler noch einmal schicken
+  window.addEventListener('message', e => {
+    if (e.source !== window || !e.data || e.data.__flatswipe !== 'replay') return;
+    try { stats.geladen = 0; performance.getEntriesByType('resource').forEach(resEntry); } catch (_) {}
+    postStats(true);
+  });
+  postStats(true);
 })();

@@ -9,7 +9,7 @@
 const ext = globalThis.browser || globalThis.chrome;
 const VERSION = ext.runtime.getManifest().version;
 const ALARM = 'flatswipe-sync';
-const MAX_CAPTURES = 80;
+const MAX_CAPTURES = 150;
 const CAPS = [];          // was diese Version kann: 'sync' (abholen), 'send' (senden) – kommt mit dem Kleinanzeigen-Adapter
 
 const get = keys => ext.storage.local.get(keys);
@@ -79,20 +79,58 @@ async function tick() {
 }
 
 // ── Diagnose ──
+const capKey = c => `${c.kind} ${c.method} ${c.url}`;
+const isKa = url => /^https:\/\/([a-z0-9-]+\.)*kleinanzeigen\.de(\/|$)/.test(String(url));
+
+async function addPage(page) {
+  if (!page) return;
+  const { pages = [] } = await get('pages');
+  if (!pages.includes(page) && pages.length < 20) { pages.push(page); await set({ pages }); }
+}
+
 async function addCapture(cap, page) {
-  const { captures = [], pages = [] } = await get(['captures', 'pages']);
-  const key = `${cap.kind} ${cap.method} ${cap.url}`;
-  const old = captures.find(c => `${c.kind} ${c.method} ${c.url}` === key);
+  if (!cap || typeof cap !== 'object') return;
+  const { captures = [] } = await get('captures');
+  if (cap.kind === 'res') {
+    // aus der Ladeliste: nur, wenn dieselbe Adresse nicht schon genauer (fetch/xhr) aufgezeichnet ist
+    if (captures.some(c => c.url === cap.url && c.kind !== 'res')) return addPage(page);
+  } else {
+    const i = captures.findIndex(c => c.kind === 'res' && c.url === cap.url);
+    if (i >= 0) captures.splice(i, 1);
+  }
+  const old = captures.find(c => capKey(c) === capKey(cap));
   if (old) { old.count = (old.count || 1) + 1; if (old.res === 'leer' || old.res === 'unbekannt') old.res = cap.res; }
-  else if (captures.length < MAX_CAPTURES) captures.push({ ...cap, count: 1 });
-  if (page && !pages.includes(page) && pages.length < 20) pages.push(page);
-  await set({ captures, pages });
+  else if (captures.length < MAX_CAPTURES || isKa(cap.url)) {
+    if (captures.length >= MAX_CAPTURES) { const j = captures.findIndex(c => !isKa(c.url)); if (j < 0) return addPage(page); captures.splice(j, 1); }
+    captures.push({ ...cap, count: 1 });
+  }
+  await set({ captures });
+  await addPage(page);
+}
+
+// Zähler je Seite (höchster Stand), zusammengezählt über alle Seiten
+async function addStats(stats, page) {
+  if (!stats || typeof stats !== 'object') return;
+  const { statsByPage = {} } = await get('statsByPage');
+  const key = page || '?';
+  const cur = statsByPage[key] || {};
+  for (const [k, v] of Object.entries(stats)) if (Number.isFinite(v)) cur[k] = Math.max(cur[k] || 0, v);
+  statsByPage[key] = cur;
+  await set({ statsByPage });
+  await addPage(page);
+}
+
+function sumStats(byPage) {
+  const out = {};
+  for (const st of Object.values(byPage || {})) for (const [k, v] of Object.entries(st)) out[k] = (out[k] || 0) + v;
+  return out;
 }
 
 async function sendDiagnose() {
-  const { captures = [], pages = [], dom = [] } = await get(['captures', 'pages', 'dom']);
-  const r = await api('POST', '/api/ext/diagnose', { version: VERSION, captures, pages, dom });
-  await set({ diagnoseSent: new Date().toISOString(), diagnoseCount: r.captures, recording: false, captures: [], pages: [], dom: [] });
+  const { captures = [], pages = [], dom = [], statsByPage = {} } = await get(['captures', 'pages', 'dom', 'statsByPage']);
+  const sorted = [...captures].sort((a, b) => (isKa(b.url) - isKa(a.url)) || ((b.kind !== 'res') - (a.kind !== 'res')));
+  const r = await api('POST', '/api/ext/diagnose', { version: VERSION, captures: sorted, pages, dom, stats: sumStats(statsByPage) });
+  await set({ diagnoseSent: new Date().toISOString(), diagnoseCount: r.captures, recording: false, captures: [], pages: [], dom: [], statsByPage: {} });
   return r;
 }
 
@@ -104,12 +142,13 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const run = async () => {
     switch (msg && msg.type) {
       case 'capture': return serial(() => addCapture(msg.cap, msg.page));
-      case 'dom': return serial(async () => { const { dom = [] } = await get('dom'); await set({ dom: [...new Set([...dom, ...(msg.names || [])])].slice(0, 80) }); });
+      case 'stats': return serial(() => addStats(msg.stats, msg.page));
+      case 'dom': return serial(async () => { const { dom = [] } = await get('dom'); await set({ dom: [...new Set([...dom, ...(msg.names || [])])].slice(0, 80) }); await addPage(msg.page); });
       case 'pair': return pair(msg);
       case 'unpair': return unpair();
       case 'tick': return tick();
       case 'sendDiagnose': return sendDiagnose();
-      case 'clearDiagnose': return set({ captures: [], pages: [], dom: [] });
+      case 'clearDiagnose': return set({ captures: [], pages: [], dom: [], statsByPage: {} });
       default: return null;
     }
   };

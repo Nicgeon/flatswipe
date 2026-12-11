@@ -71,15 +71,22 @@ function cleanUrl(u) {
   const q = query ? query.split('&').map(kv => cleanKey(kv.split('=')[0])).filter(Boolean).join('&') : '';
   return q ? `${p}?${q}` : p;
 }
+// Zähler der Erweiterung (nur Zahlen): lief das Seitenskript, was hat es gesehen
+const STAT_KEYS = ['aktiv', 'fetch', 'xhr', 'ws', 'geladen', 'uebersprungen', 'adresse_als_objekt', 'worker', 'service_worker'];
+
 function cleanDiagnose(b) {
-  const caps = Array.isArray(b.captures) ? b.captures.slice(0, 80) : [];
+  const caps = Array.isArray(b.captures) ? b.captures.slice(0, 150) : [];
+  const stats = {};
+  if (b.stats && typeof b.stats === 'object') {
+    for (const k of STAT_KEYS) if (Number.isFinite(b.stats[k])) stats[k] = Math.min(Math.max(0, Math.round(b.stats[k])), 1e6);
+  }
   return {
     at: new Date().toISOString(),
     version: String(b.version || '').slice(0, 20),
     pages: (Array.isArray(b.pages) ? b.pages : []).slice(0, 20).map(cleanUrl),
     captures: caps.map(c => ({
-      kind: c.kind === 'xhr' ? 'xhr' : c.kind === 'ws' ? 'ws' : 'fetch',
-      method: String(c.method || 'GET').toUpperCase().slice(0, 8),
+      kind: ['xhr', 'ws', 'res'].includes(c.kind) ? c.kind : 'fetch',
+      method: String(c.method || 'GET').toUpperCase().replace(/[^A-Z-]/g, '').slice(0, 16),
       url: cleanUrl(c.url),
       status: Number.isInteger(c.status) ? c.status : 0,
       count: Number.isInteger(c.count) ? Math.min(c.count, 9999) : 1,
@@ -90,6 +97,7 @@ function cleanDiagnose(b) {
       res: cleanShape(c.res ?? 'leer'),
     })),
     dom: (Array.isArray(b.dom) ? b.dom : []).slice(0, 80).map(cleanKey),
+    stats,
   };
 }
 
@@ -244,7 +252,7 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, guard, pairLimiter }) {
 
   app.post('/api/ext/diagnose', device, (req, res) => {
     const d = cleanDiagnose(req.body || {});
-    if (!d.captures.length && !d.dom.length) return res.status(400).json({ error: 'Leere Diagnose – erst die Nachrichten bei Kleinanzeigen öffnen' });
+    if (!d.captures.length && !d.dom.length && !d.stats.aktiv) return res.status(400).json({ error: 'Leere Diagnose – erst die Nachrichten bei Kleinanzeigen öffnen' });
     setConn(req.device.user_id, { diagnose_json: JSON.stringify(d) });
     saveDb();
     res.json({ success: true, captures: d.captures.length });

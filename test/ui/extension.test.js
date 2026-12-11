@@ -38,7 +38,7 @@ const EXT = path.join(__dirname, '..', '..', 'extension');
     await popup.waitForSelector('#paired:not([hidden])', { timeout: 8000 });
     ok((await popup.textContent('#user')) === 'Vera' && (await popup.textContent('#server')) === B.replace(/^https?:\/\//, ''), 'paired: shows server and user');
     let conn = (await api('GET', '/api/ll/ka')).connection;
-    ok(conn.status === 'connected' && conn.devices[0].name === 'Testbrowser' && conn.devices[0].version === '0.1.0', 'Flatswipe lists the device with version');
+    ok(conn.status === 'connected' && conn.devices[0].name === 'Testbrowser' && conn.devices[0].version === require('../../extension/manifest.json').version, 'Flatswipe lists the device with version');
     await popup.waitForFunction(() => /Zuletzt gemeldet/.test(document.getElementById('state').textContent), null, { timeout: 8000 });
     ok(true, 'extension checked in with Flatswipe');
     const stored = await sw.evaluate(() => chrome.storage.local.get(null));
@@ -54,6 +54,8 @@ const EXT = path.join(__dirname, '..', '..', 'extension');
         <div class="conversation-list" data-testid="conversation-list"><a class="conversation-item" href="?conversationId=abcdef1234567890">${PERSON}</a></div>
         <textarea class="message-composer"></textarea><p id="out"></p>
         <script>
+          fetch(new URL('/messagebox/api/users/987654321/unread?u=kim@example.org', 'https://gateway.kleinanzeigen.de'));
+          navigator.sendBeacon('/api/track/123456789', 'x');
           fetch('https://gateway.kleinanzeigen.de/messagebox/api/users/987654321/conversations?page=0&size=10', { headers: { Authorization: 'Bearer geheim' } })
             .then(r => r.json()).then(d => { document.getElementById('out').textContent = d.conversations[0].buyerName; document.body.dataset.list = '1'; });
           const x = new XMLHttpRequest();
@@ -63,6 +65,7 @@ const EXT = path.join(__dirname, '..', '..', 'extension');
         </script></body></html>` });
       if (url.host === 'gateway.kleinanzeigen.de') return route.fulfill({ status: 200, contentType: 'application/json', headers: cors,
         body: JSON.stringify({ conversations: [{ id: 'abcdef1234567890', buyerName: PERSON, email: 'kim@example.org', adId: 3579806205, lastMessage: TEXT, unread: true }], totalCount: 1 }) });
+      if (url.pathname.startsWith('/api/track/')) return route.fulfill({ status: 204, body: '' });
       if (url.pathname.endsWith('/messages')) return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ id: 'm-998877665544', text: 'Gern, Termin am Dienstag?' }) });
       return route.fulfill({ status: 404, body: '' });
     });
@@ -76,7 +79,11 @@ const EXT = path.join(__dirname, '..', '..', 'extension');
     ok(!((await sw.evaluate(() => chrome.storage.local.get('captures'))).captures || []).length, 'not recording → nothing captured');
 
     // aufzeichnen
-    await popup.check('#recording'); await popup.waitForTimeout(200);
+    ok(await popup.isHidden('#perm'), 'access to kleinanzeigen.de granted → no permission prompt in the menu');
+    await popup.check('#recording');
+    await popup.waitForFunction(() => /Seitenskript aktiv auf 1 Seite/.test(document.getElementById('seen').textContent), null, { timeout: 8000 });
+    ok((await sw.evaluate(() => chrome.storage.local.get('captures'))).captures.some(c => c.kind === 'res'), 'switched on after the page loaded → page reports what it already loaded');
+    await popup.click('#clear'); await popup.waitForTimeout(200);
     await ka.reload();
     await ka.waitForFunction(() => document.body.dataset.list && document.body.dataset.sent, null, { timeout: 8000 });
     await popup.waitForFunction(() => /Aufgezeichnet: [1-9]/.test(document.getElementById('captured').textContent), null, { timeout: 8000 });
@@ -94,6 +101,11 @@ const EXT = path.join(__dirname, '..', '..', 'extension');
     ok(send && send.url === 'https://www.kleinanzeigen.de/api/conversations/:id/messages' && send.reqType === 'json' && send.req.message === 'string' && send.status === 201,
        'sending a message: shape of the request body');
     ok(dg.dom.includes('conversation-list') && dg.dom.includes('message-composer'), 'page element names included');
+    ok(dg.captures.some(c => c.kind === 'fetch' && c.url === 'https://gateway.kleinanzeigen.de/messagebox/api/users/:id/unread?u'), 'fetch with a URL object is captured too');
+    ok(dg.captures.some(c => c.kind === 'res' && c.method === 'BEACON' && c.url === 'https://www.kleinanzeigen.de/api/track/:id'), 'requests that bypass fetch/XHR come from the browser load list');
+    ok(!dg.captures.some(c => c.kind === 'res' && /conversations/.test(c.url)), 'no duplicate load-list entry for already captured requests');
+    ok(dg.stats && dg.stats.aktiv >= 1 && dg.stats.fetch >= 2 && dg.stats.xhr >= 1 && dg.stats.adresse_als_objekt >= 1, 'counters show the page script ran: ' + JSON.stringify(dg.stats));
+    ok(dg.captures.findIndex(c => !/kleinanzeigen\.de/.test(c.url)) === -1 || dg.captures.findIndex(c => !/kleinanzeigen\.de/.test(c.url)) > dg.captures.findIndex(c => /kleinanzeigen\.de/.test(c.url)), 'Kleinanzeigen requests listed first');
     const dump = JSON.stringify(dg);
     ok(!/Kim|kim@|Hallo|Dienstag|geheim|987654321|3579806205|abcdef1234567890|998877665544/.test(dump), 'nothing personal or secret in the diagnose');
 

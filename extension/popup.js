@@ -3,6 +3,9 @@ const ext = globalThis.browser || globalThis.chrome;
 const $ = id => document.getElementById(id);
 const send = msg => ext.runtime.sendMessage(msg).then(r => { if (!r || !r.ok) throw new Error((r && r.error) || 'Unbekannter Fehler'); return r.result; });
 const err = t => { $('error').textContent = t || ''; };
+const ORIGINS = ['https://www.kleinanzeigen.de/*', 'https://*.kleinanzeigen.de/*'];
+// Firefox erteilt den Zugriff auf Seiten nicht immer schon bei der Installation
+const hasAccess = () => ext.permissions.contains({ origins: ORIGINS }).catch(() => true);
 
 function defaultName() {
   const ua = navigator.userAgent;
@@ -13,7 +16,7 @@ function defaultName() {
 const when = iso => { if (!iso) return ''; const d = new Date(String(iso).includes('T') ? iso : String(iso).replace(' ', 'T') + 'Z'); return d.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }); };
 
 async function render() {
-  const s = await ext.storage.local.get(['paired', 'token', 'server', 'user', 'status', 'recording', 'captures', 'dom', 'diagnoseSent', 'diagnoseCount', 'lastError']);
+  const s = await ext.storage.local.get(['paired', 'token', 'server', 'user', 'status', 'recording', 'captures', 'dom', 'statsByPage', 'diagnoseSent', 'diagnoseCount', 'lastError']);
   $('ver').textContent = 'v' + ext.runtime.getManifest().version;
   const paired = !!s.token;
   $('unpaired').hidden = paired; $('paired').hidden = !paired;
@@ -27,7 +30,12 @@ async function render() {
   $('captured').textContent = n || d ? `Aufgezeichnet: ${n} Anfrage${n === 1 ? '' : 'n'}, ${d} Seitenelemente`
     : s.recording ? 'Noch nichts aufgezeichnet – jetzt die Nachrichten bei Kleinanzeigen öffnen.'
     : s.diagnoseSent ? `✓ ${when(s.diagnoseSent)} an Flatswipe gesendet (${s.diagnoseCount || 0} Anfragen) – dort unter „Diagnose“ zu sehen.` : '';
-  $('send').disabled = !n && !d;
+  const st2 = Object.values(s.statsByPage || {});
+  const seen = st2.reduce((a, x) => a + (x.fetch || 0) + (x.xhr || 0) + (x.ws || 0), 0), loaded = st2.reduce((a, x) => a + (x.geladen || 0), 0);
+  $('seen').textContent = !s.recording && !n ? '' : st2.length ? `Seitenskript aktiv auf ${st2.length} Seite${st2.length === 1 ? '' : 'n'} · ${seen} Anfragen gesehen, ${loaded} in der Ladeliste`
+    : n || d ? 'Seitenskript hat sich noch nicht gemeldet – Nachrichtenseite neu laden.' : '';
+  $('perm').hidden = await hasAccess();
+  $('send').disabled = !n && !d && !st2.length;
   if (s.lastError) err(s.lastError);
 }
 
@@ -36,6 +44,10 @@ $('pair').addEventListener('click', async () => {
   try { await send({ type: 'pair', key: $('key').value, name: $('name').value }); $('key').value = ''; await render(); }
   catch (e) { err(e.message); }
   finally { $('pair').disabled = false; }
+});
+$('perm-grant').addEventListener('click', () => {
+  // direkt im Klick anfragen (sonst lehnt der Browser ab); Firefox schließt dabei evtl. dieses Menü
+  ext.permissions.request({ origins: ORIGINS }).then(ok => { if (!ok) err('Ohne Zugriff auf kleinanzeigen.de geht es nicht.'); render(); }, e => err(e.message));
 });
 $('recording').addEventListener('change', async e => { await ext.storage.local.set({ recording: e.target.checked }); render(); });
 $('send').addEventListener('click', async () => {

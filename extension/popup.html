@@ -25,6 +25,10 @@
 
     <h2>Diagnose</h2>
     <p class="muted">Zeichnet nur den <b>Aufbau</b> der Anfragen auf, die die Kleinanzeigen-Nachrichtenseite selbst macht – keine Namen, Texte oder Nummern.</p>
+    <div id="perm" class="warn" hidden>
+      <p>Die Erweiterung darf <b>kleinanzeigen.de</b> noch nicht lesen – ohne diese Erlaubnis kann sie nichts aufzeichnen.</p>
+      <button id="perm-grant" class="primary">Zugriff erlauben</button>
+    </div>
     <label class="check"><input type="checkbox" id="recording"> Aufzeichnen</label>
     <ol class="muted steps">
       <li>Bei Kleinanzeigen <b>Nachrichten</b> öffnen (oder neu laden)</li>
@@ -32,6 +36,7 @@
       <li>dort eine kurze Antwort senden</li>
     </ol>
     <p id="captured" class="muted"></p>
+    <p id="seen" class="muted"></p>
     <div class="row">
       <button id="send" class="primary">An Flatswipe senden</button>
       <button id="clear">Verwerfen</button>
