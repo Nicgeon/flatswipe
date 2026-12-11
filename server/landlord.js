@@ -571,7 +571,7 @@ ${body || '<p>Keine Einträge.</p>'}
       await ka.startLogin(uid, { email, password, onDone: async state => {
         setConn(uid, { state_enc: secretbox.seal(dataDir, state), status: 'connected', last_error: '' });
         console.log(`[Kleinanzeigen] Nutzer ${uid} verbunden`);
-      } });
+      }, onError: async msg => { const c = conn(uid); setConn(uid, { status: c && c.state_enc ? 'needs_login' : 'error', last_error: msg }); saveDb(); } });
       res.json({ success: true, login: ka.loginState(uid) });
     } catch (e) {
       setConn(uid, { status: 'error', last_error: e.message });

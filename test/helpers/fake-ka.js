@@ -1,6 +1,7 @@
 // Nachgebautes Kleinanzeigen für die Tests des Chat-Anschlusses (ka-browser.js):
 // Anmeldung in drei Schritten (E-Mail → Passwort → "Ich bin kein Roboter", den ein Mensch klicken muss),
 // danach Nachrichten-Seite, die ihre Unterhaltungen als JSON nachlädt (für die Diagnose).
+// Passwort "gesperrt" führt auf die Sperrseite ("IP-Bereich vorübergehend gesperrt"); /__hits zählt Aufrufe je Pfad.
 const http = require('http');
 const net = require('net');
 
@@ -9,8 +10,10 @@ const PAGE = (title, body) => `<!doctype html><html lang="de"><head><meta charse
 
 function start() {
   return new Promise(resolve => {
+    const hits = {};
     const srv = http.createServer((req, res) => {
       const url = new URL(req.url, 'http://x');
+      if (url.pathname !== '/__hits') hits[url.pathname] = (hits[url.pathname] || 0) + 1;
       const loggedIn = /(?:^|;\s*)kasession=ok/.test(req.headers.cookie || '');
       const send = (code, html, headers = {}) => { res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', ...headers }); res.end(html); };
       const json = obj => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
@@ -25,11 +28,15 @@ function start() {
             if (req.method === 'POST') return go('/u/login/password');
             return send(200, PAGE('Anmelden', '<h1>Anmelden</h1><form method="POST"><input name="username" type="text" placeholder="E-Mail"><button>Weiter</button></form>'));
           case '/u/login/password':
-            if (req.method === 'POST') return form.get('password') === 'richtig' ? go('/u/challenge') : send(200, PAGE('Falsch', '<p id="err">Falsches Passwort</p>'));
+            if (req.method === 'POST') return form.get('password') === 'richtig' ? go('/u/challenge')
+              : form.get('password') === 'gesperrt' ? go('/sperre') : send(200, PAGE('Falsch', '<p id="err">Falsches Passwort</p>'));
             return send(200, PAGE('Passwort', '<h1>Passwort</h1><form method="POST"><input name="password" type="password"><button>Anmelden</button></form>'));
           case '/u/challenge':
             if (req.method === 'POST') { res.writeHead(302, { Location: '/?welcome', 'Set-Cookie': 'kasession=ok; Path=/; HttpOnly' }); return res.end(); }
             return send(200, PAGE('Prüfung', '<h1>Bitte bestätigen</h1><form method="POST"><button id="robot">Ich bin kein Roboter</button></form>'));
+          case '/sperre':
+            return send(403, PAGE('Gesperrt', '<h1>IP-Bereich vorübergehend gesperrt.</h1><p>Bitte versuche es später erneut.</p>'));
+          case '/__hits': return json(hits);
           case '/':
             return send(200, PAGE('Kleinanzeigen', `<h1>Start</h1><p>${loggedIn ? 'Angemeldet' : 'Nicht angemeldet'}</p>`));
           case '/m-nachrichten.html':

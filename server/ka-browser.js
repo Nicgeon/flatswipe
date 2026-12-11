@@ -45,6 +45,22 @@ async function launch() {
   browser.on('disconnected', () => running.delete(browser));
   return browser;
 }
+// Sperrseite von Kleinanzeigen ("IP-Bereich vorübergehend gesperrt"): sofort aufhören und eine Weile nichts mehr
+// versuchen – jeder weitere Aufruf verlängert die Sperre nur.
+const BLOCK_PAUSE_MS = 2 * 60 * 60 * 1000;
+let blockedUntil = 0;
+const BLOCK_TEXT = /IP-Bereich\s+(vor\S*bergehend\s+)?gesperrt/i;
+function blockedError() {
+  const min = Math.max(1, Math.ceil((blockedUntil - Date.now()) / 60000));
+  return `Kleinanzeigen hat diesen Server vorübergehend gesperrt („IP-Bereich gesperrt“). Flatswipe versucht es frühestens in ${min >= 60 ? `${Math.ceil(min / 60)} Std.` : `${min} Min.`} wieder – bitte bis dahin nicht erneut anmelden.`;
+}
+function checkBlocked() { if (Date.now() < blockedUntil) throw new Error(blockedError()); }
+async function pageBlocked(page) {
+  const t = await page.evaluate(() => (document.body && document.body.innerText || '').slice(0, 2000)).catch(() => '');
+  if (!BLOCK_TEXT.test(t)) return false;
+  blockedUntil = Date.now() + BLOCK_PAUSE_MS;
+  return true;
+}
 const contextOptions = state => ({ viewport: VIEWPORT, locale: 'de-DE', timezoneId: 'Europe/Berlin', ...(state ? { storageState: state } : {}) });
 
 const hostOf = u => { try { return new URL(u).host; } catch (_) { return ''; } };
@@ -63,6 +79,7 @@ async function endLogin(uid, reason) {
   logins.delete(uid);
   clearTimeout(s.timer); clearInterval(s.assist);
   if (reason && s.status !== 'done') { s.status = 'error'; s.error = reason; }
+  if (s.status === 'error' && s.onError) { try { await s.onError(s.error); } catch (_) {} }
   try { await s.browser.close(); } catch (_) {}
 }
 
@@ -82,10 +99,17 @@ async function assist(s) {
       await el.press('Enter');
       return true;
     };
+    const url = p.url();
+    if (url !== s.lastUrl) {
+      s.lastUrl = url;
+      if (await pageBlocked(p)) { s.status = 'error'; s.error = blockedError(); return endLogin(s.uid); }
+    }
     if (!(await fill('input[name="username"], input[type="email"]', s.email, 'email')))
       await fill('input[name="password"], input[type="password"]', s.password, 'password');
-    // Angemeldet? Wieder auf Kleinanzeigen und die Nachrichten-Seite lässt sich ohne Umleitung abrufen
-    if (hostOf(p.url()) === hostOf(KA_BASE()) && !p.url().includes(LOGIN_PATH())) {
+    // Angemeldet? Wieder auf Kleinanzeigen und die Nachrichten-Seite lässt sich ohne Umleitung abrufen.
+    // Nur einmal je neuer Adresse und höchstens alle 5 s prüfen – vorher lief hier alle 0,7 s eine Anfrage.
+    if (hostOf(url) === hostOf(KA_BASE()) && !url.includes(LOGIN_PATH()) && s.checkedUrl !== url && Date.now() - (s.checkedAt || 0) > 5000) {
+      s.checkedUrl = url; s.checkedAt = Date.now();
       const ok = await p.evaluate(async path => {
         try { const r = await fetch(path, { redirect: 'manual', credentials: 'include' }); return r.status === 200; } catch (_) { return false; }
       }, MESSAGES_PATH()).catch(() => false);
@@ -101,12 +125,13 @@ async function assist(s) {
   } finally { s.busy = false; }
 }
 
-async function startLogin(uid, { email, password, onDone }) {
+async function startLogin(uid, { email, password, onDone, onError }) {
   await endLogin(uid);
+  checkBlocked();
   const browser = await launch();
   const context = await browser.newContext(contextOptions());
   const page = await context.newPage();
-  const s = { uid, browser, context, page, email, password, filled: new Set(), status: 'running', error: '', onDone, busy: false };
+  const s = { uid, browser, context, page, email, password, filled: new Set(), status: 'running', error: '', onDone, onError, busy: false };
   logins.set(uid, s);
   touch(s);
   page.goto(KA_BASE() + LOGIN_PATH(), { timeout: 30000 }).catch(e => { s.status = 'error'; s.error = `Seite lädt nicht: ${e.message}`; });
@@ -176,6 +201,7 @@ function scrubUrl(u) {
 }
 
 async function diagnose(state) {
+  checkBlocked();
   const browser = await launch();
   try {
     const context = await browser.newContext(contextOptions(JSON.parse(state)));
@@ -192,6 +218,7 @@ async function diagnose(state) {
     });
     await page.goto(KA_BASE() + MESSAGES_PATH(), { timeout: 30000, waitUntil: 'domcontentloaded' });
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+    if (await pageBlocked(page)) throw new Error(blockedError());
     const loggedOut = hostOf(page.url()) !== hostOf(KA_BASE()) || page.url().includes(LOGIN_PATH());
     // Hinweise zum Seitenaufbau: Klassen/IDs/test-ids mit Bezug zu Unterhaltungen (nur Namen)
     const domHints = loggedOut ? [] : await page.evaluate(() => {

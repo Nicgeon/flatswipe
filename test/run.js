@@ -50,7 +50,7 @@ const FAILED = /^\s*✗|^\s*FAIL\b|\b[1-9]\d* (?:FAILS|failed)\b|fails: [1-9]|er
 
 function runFile(file, server, args) {
   return new Promise(res => {
-    const env = { ...process.env, TEST_BASE: (server && server.base) || '', TEST_DB: (server && server.dbPath) || '' };
+    const env = { ...process.env, TEST_BASE: (server && server.base) || '', TEST_DB: (server && server.dbPath) || '', TEST_KA: (server && server.kaBase) || '' };
     const p = spawn(process.execPath, [path.join(__dirname, file), shotDir, ...args], { env });
     let out = '';
     p.stdout.on('data', d => { out += d; });

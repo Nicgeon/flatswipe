@@ -42,6 +42,8 @@ const until = async (fn, ms = 15000) => { const t = Date.now(); while (Date.now(
   ok(st.connection.has_session && st.connection.remembers_password && st.connection.account === 'test@x.de' && st.login.status === 'none',
      'session + password stored, browser closed');
   ok(!JSON.stringify(st).includes('richtig') && !JSON.stringify(st).includes('kasession'), 'no password or cookie in the API answer');
+  const hits = await (await fetch(process.env.TEST_KA + '/__hits')).json();
+  ok((hits['/m-nachrichten.html'] || 0) <= 3, 'login check does not flood Kleinanzeigen: ' + (hits['/m-nachrichten.html'] || 0) + ' requests to the messages page'); 
 
   // diagnose: structure only
   r = await V('POST', '/api/ll/ka/diagnose');
@@ -57,5 +59,12 @@ const until = async (fn, ms = 15000) => { const t = Date.now(); while (Date.now(
   // disconnect
   ok((await V('DELETE', '/api/ll/ka')).connection.status === 'disconnected', 'disconnect');
   ok((await V('POST', '/api/ll/ka/diagnose'))._status === 400, 'after disconnecting there is no session any more');
+  // Sperrseite: Anmeldung bricht sofort ab, Meldung kommt an, danach keine neuen Versuche
+  await V('POST', '/api/ll/ka/login', { email: 'test@x.de', password: 'gesperrt', remember: false });
+  await until(async () => (await V('GET', '/api/ll/ka')).login.status !== 'running');
+  st = await V('GET', '/api/ll/ka');
+  ok(st.login.status === 'none' && st.connection.status === 'error' && /vorübergehend gesperrt/.test(st.connection.last_error), 'block page → login stopped, message stored');
+  r = await V('POST', '/api/ll/ka/login', { email: 'test@x.de', password: 'richtig' });
+  ok(r._status === 500 && /frühestens in 2 Std\./.test(r.error), 'new attempts refused for a while: ' + r.error);
   console.log(fails ? `${fails} FAILS` : 'all ok');
 })().catch(e => { console.error('ERR', e); process.exit(1); });
