@@ -1585,6 +1585,7 @@ body[data-mode="landlord"] .swipe-counter { display:none !important; }
 .ll-reply { border-top:1px solid var(--border);padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px; }
 .ll-reply textarea, #ll-c-notes, #ll-c-label-add, .ll-profile input { width:100%;box-sizing:border-box;background:var(--bg2);border:1px solid var(--border-input);border-radius:10px;color:var(--text);font:inherit;font-size:.9rem;padding:9px 11px; }
 .ll-reply-actions { display:flex;align-items:center;gap:8px;flex-wrap:wrap; }
+.ll-reply-actions [hidden] { display:none; }
 .ll-reply-actions .notify-sub { flex:1;min-width:180px; }
 .ll-suggest:empty { display:none; }
 .ll-suggest { display:flex;flex-direction:column;gap:6px;padding:10px;border-radius:12px;background:var(--accent-soft); }
@@ -1662,6 +1663,7 @@ body[data-mode="landlord"] .swipe-counter { display:none !important; }
 .ll-sheet-actions .btn-primary { flex:1; }
 #ll-c-tpl { align-self:flex-start;background:var(--bg2);border:1px solid var(--border-input);border-radius:10px;color:var(--text);font:inherit;font-size:.84rem;padding:6px 9px; }
 .ll-queued { color:var(--accent-text); }
+.ll-failed { color:var(--dislike); }
 
 /* Kleinanzeigen verbinden */
 .ka-banner { display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;margin-bottom:14px;border-radius:14px;border:1px solid var(--border);background:var(--bg2);font-size:.88rem; }
@@ -1670,9 +1672,17 @@ body[data-mode="landlord"] .swipe-counter { display:none !important; }
 .ka-banner[data-status="connected"] > span:first-child { color:var(--like); }
 .ka-banner[data-status="needs_login"], .ka-banner[data-status="error"] { border-color:rgba(240,80,96,.4); }
 .ka-banner-actions { display:flex;gap:6px; }
-.ka-card { max-width:1060px; }
-.ka-screen-wrap { border:1px solid var(--border);border-radius:12px;overflow:hidden;background:#fff; }
-#ka-screen { display:block;width:100%;height:auto;cursor:pointer; }
-.ka-controls { display:flex;flex-wrap:wrap;gap:6px;align-items:center; }
-.ka-controls input { flex:1 1 180px;min-width:0;background:var(--bg2);border:1px solid var(--border-input);border-radius:10px;color:var(--text);font:inherit;padding:8px 10px; }
+.ka-dl { display:flex;justify-content:center;text-decoration:none;margin-bottom:8px; }
+.ka-howto { margin:4px 0;font-size:.88rem; }
+.ka-howto summary { cursor:pointer;color:var(--text2);padding:4px 0; }
+.ka-howto ol { margin:4px 0 8px;padding-left:20px; }
+.ka-howto code { font-size:.8rem;background:var(--bg3);padding:1px 5px;border-radius:5px; }
+.ka-pair { display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px; }
+.ka-pair[hidden] { display:none; }
+.ka-pair input { flex:1 1 220px;min-width:0;background:var(--bg2);border:1px solid var(--border-input);border-radius:10px;color:var(--text);font:inherit;font-size:.84rem;padding:8px 10px; }
+.ka-pair small { flex-basis:100%; }
+.ka-device { display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border);font-size:.9rem; }
+.ka-device span { flex:1;min-width:0; }
+.ka-device small { display:block;color:var(--text3); }
+.ll-msg-actions { display:flex;gap:6px;margin-top:4px; }
 #ka-diag-out { width:100%;box-sizing:border-box;font-family:ui-monospace,monospace;font-size:.75rem;background:var(--bg2);border:1px solid var(--border-input);border-radius:10px;color:var(--text);padding:10px; }

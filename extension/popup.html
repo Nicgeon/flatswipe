@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flatswipe</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header><img src="icons/icon-32.png" alt="" width="24" height="24"><b>Flatswipe</b><span id="ver"></span></header>
+
+  <section id="unpaired" hidden>
+    <p>Verbinde die Erweiterung mit deinem Flatswipe: dort unter <b>Vermieten → Interessenten → Erweiterung koppeln</b> den Kopplungsschlüssel kopieren und hier einfügen.</p>
+    <label for="key">Kopplungsschlüssel</label>
+    <input id="key" type="text" placeholder="https://…/#koppeln=ABCD-EFGH" autocomplete="off" spellcheck="false">
+    <label for="name">Name dieses Geräts</label>
+    <input id="name" type="text" maxlength="60">
+    <button id="pair" class="primary">Koppeln</button>
+  </section>
+
+  <section id="paired" hidden>
+    <p class="ok">✓ Verbunden mit <b id="server"></b> als <b id="user"></b></p>
+    <p class="muted" id="state"></p>
+    <p class="muted">Neue Anfragen abholen und Antworten senden kommt mit dem nächsten Update – dafür hilft uns die Diagnose unten.</p>
+
+    <h2>Diagnose</h2>
+    <p class="muted">Zeichnet nur den <b>Aufbau</b> der Anfragen auf, die die Kleinanzeigen-Nachrichtenseite selbst macht – keine Namen, Texte oder Nummern.</p>
+    <label class="check"><input type="checkbox" id="recording"> Aufzeichnen</label>
+    <ol class="muted steps">
+      <li>Bei Kleinanzeigen <b>Nachrichten</b> öffnen (oder neu laden)</li>
+      <li>eine Unterhaltung öffnen</li>
+      <li>dort eine kurze Antwort senden</li>
+    </ol>
+    <p id="captured" class="muted"></p>
+    <div class="row">
+      <button id="send" class="primary">An Flatswipe senden</button>
+      <button id="clear">Verwerfen</button>
+    </div>
+    <hr>
+    <button id="unpair" class="link">Trennen</button>
+  </section>
+
+  <p id="error" class="error" role="alert"></p>
+  <script src="popup.js"></script>
+</body>
+</html>

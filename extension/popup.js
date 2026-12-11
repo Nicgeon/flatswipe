@@ -1,0 +1,50 @@
+// Flatswipe für Vermieter – Menü der Erweiterung: koppeln, Status, Diagnose
+const ext = globalThis.browser || globalThis.chrome;
+const $ = id => document.getElementById(id);
+const send = msg => ext.runtime.sendMessage(msg).then(r => { if (!r || !r.ok) throw new Error((r && r.error) || 'Unbekannter Fehler'); return r.result; });
+const err = t => { $('error').textContent = t || ''; };
+
+function defaultName() {
+  const ua = navigator.userAgent;
+  const b = /Firefox\//.test(ua) ? 'Firefox' : /Edg\//.test(ua) ? 'Edge' : /Brave/.test(ua) ? 'Brave' : 'Chrome';
+  const os = /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '';
+  return os ? `${b} (${os})` : b;
+}
+const when = iso => { if (!iso) return ''; const d = new Date(String(iso).includes('T') ? iso : String(iso).replace(' ', 'T') + 'Z'); return d.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }); };
+
+async function render() {
+  const s = await ext.storage.local.get(['paired', 'token', 'server', 'user', 'status', 'recording', 'captures', 'dom', 'diagnoseSent', 'diagnoseCount', 'lastError']);
+  $('ver').textContent = 'v' + ext.runtime.getManifest().version;
+  const paired = !!s.token;
+  $('unpaired').hidden = paired; $('paired').hidden = !paired;
+  if (!paired) { if (!$('name').value) $('name').value = defaultName(); if (s.lastError) err(s.lastError); return; }
+  $('server').textContent = (s.server || '').replace(/^https?:\/\//, '');
+  $('user').textContent = s.user || '';
+  const st = s.status;
+  $('state').textContent = st ? `Zuletzt gemeldet: ${when(st.checked)}${st.outbox ? ` · ${st.outbox} Antwort${st.outbox === 1 ? '' : 'en'} warten auf Versand` : ''}` : '';
+  $('recording').checked = !!s.recording;
+  const n = (s.captures || []).length, d = (s.dom || []).length;
+  $('captured').textContent = n || d ? `Aufgezeichnet: ${n} Anfrage${n === 1 ? '' : 'n'}, ${d} Seitenelemente`
+    : s.recording ? 'Noch nichts aufgezeichnet – jetzt die Nachrichten bei Kleinanzeigen öffnen.'
+    : s.diagnoseSent ? `✓ ${when(s.diagnoseSent)} an Flatswipe gesendet (${s.diagnoseCount || 0} Anfragen) – dort unter „Diagnose“ zu sehen.` : '';
+  $('send').disabled = !n && !d;
+  if (s.lastError) err(s.lastError);
+}
+
+$('pair').addEventListener('click', async () => {
+  err(''); $('pair').disabled = true;
+  try { await send({ type: 'pair', key: $('key').value, name: $('name').value }); $('key').value = ''; await render(); }
+  catch (e) { err(e.message); }
+  finally { $('pair').disabled = false; }
+});
+$('recording').addEventListener('change', async e => { await ext.storage.local.set({ recording: e.target.checked }); render(); });
+$('send').addEventListener('click', async () => {
+  err(''); $('send').disabled = true;
+  try { await send({ type: 'sendDiagnose' }); await render(); }
+  catch (e) { err(e.message); $('send').disabled = false; }
+});
+$('clear').addEventListener('click', async () => { await send({ type: 'clearDiagnose' }); render(); });
+$('unpair').addEventListener('click', async () => { if (confirm('Erweiterung von Flatswipe trennen?')) { await send({ type: 'unpair' }); render(); } });
+
+ext.storage.onChanged.addListener(() => render());
+send({ type: 'tick' }).catch(() => {}).finally(render);

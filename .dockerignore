@@ -1,4 +1,4 @@
-# Nur server/, public/, package*.json und docker-entrypoint.sh landen im Image –
+# Nur server/, public/, extension/, package*.json und docker-entrypoint.sh landen im Image –
 # alles andere muss nicht in den Build-Kontext.
 .git
 .github

@@ -133,7 +133,7 @@
   const detail = { id: null, data: null, saveT: null, templateId: null };
 
   async function openContact(id) {
-    const [d] = await Promise.all([api(`/api/ll/contacts/${id}`), tpl.list.length ? null : fetchTemplates()]);
+    const [d] = await Promise.all([api(`/api/ll/contacts/${id}`), tpl.list.length ? null : fetchTemplates(), kaUi.conn ? null : loadKaBanner()]);
     if (d.error) return toast('❌ ' + d.error);
     detail.id = id; detail.data = d;
     const c = ll.contacts.find(x => x.id === id); if (c) c.unread = 0;
@@ -150,11 +150,24 @@
     $id('ll-c-ad').textContent = ad ? (ad.title || `Anzeige ${ad.ad_ref || ''}`) : 'Keiner Anzeige zugeordnet';
     $id('ll-c-stage').innerHTML = ll.stages.map(s => `<option value="${s.id}"${s.id === c.stage_id ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
     document.querySelectorAll('#ll-contact [data-thumb]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.thumb) === c.thumb)));
+    const STATUS = { manual: ' · selbst verschickt', queued: ' · <span class="ll-queued">wartet auf Versand</span>',
+                     sending: ' · <span class="ll-queued">wird gesendet …</span>', sent: ' · gesendet', failed: ' · <span class="ll-failed">nicht gesendet</span>' };
     $id('ll-c-thread').innerHTML = messages.length ? messages.map(m => `
       <div class="ll-msg ${m.direction}">
         <div class="ll-msg-body">${esc(m.body)}</div>
-        <div class="ll-msg-meta">${m.direction === 'out' ? 'Du' : esc(c.name || 'Interessent')} · ${esc(ago(m.sent_at))}${m.status === 'manual' ? ' · selbst verschickt' : m.status === 'queued' ? ' · <span class="ll-queued">wartet auf Versand</span>' : ''}</div>
+        <div class="ll-msg-meta">${m.direction === 'out' ? 'Du' : esc(c.name || 'Interessent')} · ${esc(ago(m.sent_at))}${STATUS[m.status] || ''}${m.status === 'failed' && m.error ? `: ${esc(m.error)}` : ''}</div>
+        ${m.status === 'failed' || m.status === 'queued' ? `<div class="ll-msg-actions">
+          ${m.status === 'failed' ? `<button type="button" class="btn-ghost compact" data-msg-retry="${m.id}">Erneut senden</button>` : ''}
+          <button type="button" class="btn-ghost compact" data-msg-drop="${m.id}">Verwerfen</button></div>` : ''}
       </div>`).join('') : '<p class="ll-col-empty">Noch keine Nachrichten.</p>';
+    // Senden über die Erweiterung nur für Kleinanzeigen-Unterhaltungen, wenn ein Gerät gekoppelt ist
+    const canSend = c.channel === 'kleinanzeigen' && kaUi.conn && kaUi.conn.can_send;
+    $id('ll-c-send').hidden = !canSend;
+    $id('ll-c-sent').hidden = canSend;
+    $id('ll-c-reply-hint').textContent = canSend ? 'Geht über die Flatswipe-Erweiterung raus, sobald dein Browser das nächste Mal abgleicht.'
+      : c.channel === 'kleinanzeigen' ? (kaUi.conn && kaUi.conn.status === 'connected' ? 'Senden über die Erweiterung kommt mit ihrem nächsten Update – bis dahin kopieren und bei Kleinanzeigen abschicken.'
+        : 'Zum Senden aus Flatswipe die Erweiterung koppeln (Banner oben) – oder kopieren und bei Kleinanzeigen abschicken.')
+      : 'Kopieren und selbst abschicken, dann festhalten.';
     $id('ll-c-thread').scrollTop = 1e9;
     $id('ll-c-suggest').innerHTML = suggestions.length ? `<div class="section-label">Erkannt in den Nachrichten</div>` + suggestions.map((s, i) => `
       <div class="ll-sug"><div><b>${esc(s.label)}:</b> ${esc(s.value)}<small>„${esc(s.snippet)}“</small></div>
@@ -198,6 +211,13 @@
         await patchContact({ profile: { [sug.field]: sug.value } }, { quiet: true });
         detail.data.suggestions.splice(Number(s.dataset.sug), 1);
         return renderContact();
+      }
+      const rt = e.target.closest('[data-msg-retry]'), dr = e.target.closest('[data-msg-drop]');
+      if (rt || dr) {
+        if (dr && !confirm('Diese Nachricht nicht senden und verwerfen?')) return;
+        const r = rt ? await api(`/api/ll/messages/${rt.dataset.msgRetry}/retry`, { method: 'POST' }) : await api(`/api/ll/messages/${dr.dataset.msgDrop}`, { method: 'DELETE' });
+        if (r.error) return toast('❌ ' + r.error);
+        return openContact(detail.id);
       }
       const u = e.target.closest('[data-unlabel]');
       if (u) { await patchContact({ labels: detail.data.contact.labels.filter(l => l !== u.dataset.unlabel) }); return renderContact(); }
@@ -253,6 +273,16 @@
       const r = await api(`/api/ll/contacts/${detail.id}/messages`, { method: 'POST', body: { body, template_id: detail.templateId } });
       if (r.error) return toast('❌ ' + r.error);
       $id('ll-c-reply').value = ''; detail.templateId = null;
+      await openContact(detail.id);
+      loadInbox();
+    });
+    $id('ll-c-send').addEventListener('click', async () => {
+      const body = $id('ll-c-reply').value.trim();
+      if (!body) return;
+      const r = await api(`/api/ll/contacts/${detail.id}/send`, { method: 'POST', body: { body, template_id: detail.templateId } });
+      if (r.error) return toast('❌ ' + r.error);
+      $id('ll-c-reply').value = ''; detail.templateId = null;
+      toast('📤 Wird beim nächsten Abgleich gesendet');
       await openContact(detail.id);
       loadInbox();
     });
@@ -551,101 +581,83 @@
     });
   }
 
-  // ── Kleinanzeigen verbinden ───────────────────────────────
-  const KA_STATUS = { connected: 'verbunden', login: 'Anmeldung läuft', needs_login: 'bitte neu anmelden', error: 'Fehler', disconnected: 'nicht verbunden' };
-  const kaUi = { timer: null, url: null, vw: 1000, vh: 760 };
+  // ── Kleinanzeigen-Chat über die Browser-Erweiterung ───────
+  const kaUi = { conn: null, timer: null, pairExp: 0 };
+  const kaWhen = d => d ? new Date(String(d).replace(' ', 'T') + (String(d).includes('Z') ? '' : 'Z')).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '';
 
   async function loadKaBanner() {
     const d = await api('/api/ll/ka');
     const el = $id('ka-banner');
     if (d.error) { el.hidden = true; return; }
-    const c = d.connection;
+    const c = kaUi.conn = d.connection;
     el.hidden = false;
-    el.dataset.status = c.status;
-    if (!d.browser && c.status !== 'connected') {
-      el.innerHTML = `<span>${icon('alert', 'sm')}Für den Kleinanzeigen-Chat braucht Flatswipe einen Browser – dieses Image hat keinen.
-        Nimm die Vermieter-Variante (<code>ghcr.io/nicgeon/flatswipe:latest-vermieter</code>) oder baue mit <code>WITH_BROWSER=true</code>.</span>`;
-      hydrateIcons(el); return;
-    }
+    el.dataset.status = c.last_error ? 'error' : c.status;
+    const n = c.devices.length;
     el.innerHTML = c.status === 'connected'
-      ? `<span>${icon('check', 'sm')}Kleinanzeigen verbunden${c.account ? ` als <b>${esc(c.account)}</b>` : ''}</span>
+      ? `<span>${icon(c.last_error ? 'alert' : 'check', 'sm')}Kleinanzeigen-Chat über ${n === 1 ? esc(c.devices[0].name) : `${n} Geräte`}${c.account ? ` · ${esc(c.account)}` : ''}
+           ${c.last_sync ? ` · abgeglichen ${esc(ago(c.last_sync))}` : c.can_sync ? '' : ' · gekoppelt – Abholen kommt mit dem nächsten Update der Erweiterung'}${c.last_error ? ` – ${esc(c.last_error)}` : ''}</span>
          <span class="ka-banner-actions"><button type="button" class="btn-ghost compact" data-ka="diag">Diagnose</button>
-         <button type="button" class="btn-ghost compact" data-ka="off">Trennen</button></span>`
-      : `<span>${icon('link', 'sm')}Kleinanzeigen: ${esc(KA_STATUS[c.status] || c.status)}${c.last_error ? ` – ${esc(c.last_error)}` : ''}</span>
-         <span class="ka-banner-actions"><button type="button" class="btn-primary btn-compact" data-ka="connect">${c.status === 'needs_login' ? 'Neu anmelden' : 'Verbinden'}</button></span>`;
+         <button type="button" class="btn-ghost compact" data-ka="setup">Geräte</button></span>`
+      : `<span>${icon('link', 'sm')}Kleinanzeigen-Chat verbinden – mit der Flatswipe-Erweiterung in deinem Browser</span>
+         <span class="ka-banner-actions"><button type="button" class="btn-primary btn-compact" data-ka="setup">Einrichten</button></span>`;
     hydrateIcons(el);
-    $id('ka-email').value = c.account || '';
+    if ($id('ka-sheet').style.display === 'flex') renderKaDevices();
   }
 
-  function stopKaPolling() { clearTimeout(kaUi.timer); kaUi.timer = null; if (kaUi.url) { URL.revokeObjectURL(kaUi.url); kaUi.url = null; } }
-  async function pollKa() {
-    if ($id('ka-sheet').style.display !== 'flex') {            // Sheet geschlossen (z. B. Zurück) → Anmeldung abbrechen
-      stopKaPolling(); api('/api/ll/ka/cancel', { method: 'POST' }); loadKaBanner(); return;
-    }
-    const st = await api('/api/ll/ka');
-    if (st.connection?.status === 'connected') {
-      stopKaPolling(); sheets.close('ka-sheet'); toast('✅ Kleinanzeigen verbunden'); loadKaBanner(); return;
-    }
-    if (st.login?.status === 'error' || st.login?.status === 'none') {
-      stopKaPolling(); showKaForm(); setErr('ka-error', st.login.error || st.connection?.last_error || 'Anmeldung abgebrochen'); return;
-    }
-    if (st.login?.viewport) { kaUi.vw = st.login.viewport.width; kaUi.vh = st.login.viewport.height; }
-    try {
-      const r = await fetch('/api/ll/ka/screen', { cache: 'no-store' });
-      if (r.status === 200) {
-        const url = URL.createObjectURL(await r.blob());
-        $id('ka-screen').src = url;
-        if (kaUi.url) URL.revokeObjectURL(kaUi.url);
-        kaUi.url = url;
-      }
-    } catch (_) {}
-    kaUi.timer = setTimeout(pollKa, 900);
+  function renderKaDevices() {
+    const c = kaUi.conn;
+    $id('ka-devices').innerHTML = c && c.devices.length ? c.devices.map(d => `<div class="ka-device">
+        <span><b>${esc(d.name || 'Browser')}</b><small>gekoppelt ${esc(kaWhen(d.created_at))}${d.last_seen ? ` · zuletzt gemeldet ${esc(ago(d.last_seen))}` : ''}${d.version ? ` · v${esc(d.version)}` : ''}</small></span>
+        <button type="button" class="btn-ghost compact" data-ka-remove="${d.id}">Entfernen</button></div>`).join('')
+      : '<p class="notify-sub">Noch keins.</p>';
   }
-  function showKaForm() { $id('ka-step-form').hidden = false; $id('ka-step-live').hidden = true; }
-  async function kaInput(ev) {
-    const r = await api('/api/ll/ka/input', { method: 'POST', body: ev });
-    if (r.error) toast('❌ ' + r.error);
+
+  // Solange das Einrichten offen ist: alle 3 s nachsehen, ob sich die Erweiterung gekoppelt hat
+  async function pollKaSetup() {
+    clearTimeout(kaUi.timer);
+    if ($id('ka-sheet').style.display !== 'flex') return;
+    const before = kaUi.conn ? kaUi.conn.devices.length : 0;
+    await loadKaBanner();
+    if (kaUi.conn && kaUi.conn.devices.length > before) { toast('✅ Erweiterung gekoppelt'); $id('ka-pair-box').hidden = true; }
+    if (kaUi.pairExp) {
+      const left = Math.round((kaUi.pairExp - Date.now()) / 1000);
+      $id('ka-pair-exp').textContent = left > 0 ? `Gültig noch ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} Min. · nur einmal verwendbar` : 'Abgelaufen – bitte neu erzeugen';
+    }
+    kaUi.timer = setTimeout(pollKaSetup, 3000);
   }
+
   function bindKa() {
-    $id('ka-banner').addEventListener('click', async e => {
+    $id('ka-banner').addEventListener('click', e => {
       const b = e.target.closest('[data-ka]');
       if (!b) return;
-      if (b.dataset.ka === 'connect') { showKaForm(); clr('ka-error'); $id('ka-password').value = ''; sheets.open('ka-sheet'); }
-      if (b.dataset.ka === 'diag') { $id('ka-diag-out').value = ''; sheets.open('ka-diag-sheet'); }
-      if (b.dataset.ka === 'off') {
-        if (!confirm('Verbindung zu Kleinanzeigen trennen? Gespeichertes Passwort und Sitzung werden gelöscht. Deine Interessenten bleiben.')) return;
-        await api('/api/ll/ka', { method: 'DELETE' }); loadKaBanner();
+      if (b.dataset.ka === 'setup') { clr('ka-error'); $id('ka-pair-box').hidden = true; kaUi.pairExp = 0; renderKaDevices(); sheets.open('ka-sheet'); pollKaSetup(); }
+      if (b.dataset.ka === 'diag') {
+        const dg = kaUi.conn && kaUi.conn.diagnose;
+        $id('ka-diag-when').textContent = dg ? `Zuletzt empfangen: ${kaWhen(dg.at)} · ${dg.captures.length} Anfragen` : 'Noch keine Diagnose empfangen.';
+        $id('ka-diag-out').value = dg ? JSON.stringify(dg, null, 2) : '';
+        sheets.open('ka-diag-sheet');
       }
     });
-    $id('ka-start').addEventListener('click', async () => {
+    $id('ka-pair-new').addEventListener('click', async () => {
       clr('ka-error');
-      const r = await api('/api/ll/ka/login', { method: 'POST', body: {
-        email: $id('ka-email').value.trim(), password: $id('ka-password').value, remember: $id('ka-remember').checked } });
+      const r = await api('/api/ll/ka/pair-code', { method: 'POST' });
       if (r.error) return setErr('ka-error', r.error);
-      $id('ka-password').value = '';
-      $id('ka-step-form').hidden = true; $id('ka-step-live').hidden = false;
-      stopKaPolling(); pollKa();
+      $id('ka-pair-key').value = r.key; $id('ka-pair-box').hidden = false;
+      kaUi.pairExp = Date.now() + r.expires_in * 1000;
+      pollKaSetup();
     });
-    // Klick ins Bild → Koordinaten der Seite
-    $id('ka-screen').addEventListener('click', e => {
-      const r = e.currentTarget.getBoundingClientRect();
-      kaInput({ type: 'click', x: Math.round((e.clientX - r.left) / r.width * kaUi.vw), y: Math.round((e.clientY - r.top) / r.height * kaUi.vh) });
+    $id('ka-pair-copy').addEventListener('click', () => {
+      const t = $id('ka-pair-key').value;
+      if (!t) return;
+      $id('ka-pair-key').select();
+      navigator.clipboard?.writeText(t).then(() => toast('📋 Kopiert – jetzt in der Erweiterung einfügen'));
     });
-    $id('ka-type-send').addEventListener('click', () => { const t = $id('ka-type').value; if (t) { kaInput({ type: 'type', text: t }); $id('ka-type').value = ''; } });
-    $id('ka-type').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $id('ka-type-send').click(); } });
-    $id('ka-step-live').addEventListener('click', e => {
-      const k = e.target.closest('[data-ka-key]'); if (k) kaInput({ type: 'key', key: k.dataset.kaKey });
-      const s = e.target.closest('[data-ka-scroll]'); if (s) kaInput({ type: 'scroll', dy: Number(s.dataset.kaScroll) });
-    });
-    $id('ka-cancel').addEventListener('click', () => sheets.close('ka-sheet'));
-    $id('ka-diag-run').addEventListener('click', async () => {
-      const btn = $id('ka-diag-run'); btn.disabled = true; btn.textContent = 'Läuft … (bis zu einer Minute)';
-      const r = await api('/api/ll/ka/diagnose', { method: 'POST' });
-      btn.disabled = false; btn.textContent = 'Diagnose starten';
-      if (r.error) { $id('ka-diag-out').value = r.error; return; }
-      $id('ka-diag-out').value = JSON.stringify(r.diagnose, null, 2);
-      if (r.diagnose.loggedOut) toast('⚠️ Die Sitzung ist abgelaufen – bitte neu anmelden');
-      loadKaBanner();
+    $id('ka-devices').addEventListener('click', async e => {
+      const b = e.target.closest('[data-ka-remove]');
+      if (!b || !confirm('Dieses Gerät trennen? Es holt dann keine Nachrichten mehr ab.')) return;
+      const r = await api(`/api/ll/ka/devices/${b.dataset.kaRemove}`, { method: 'DELETE' });
+      if (r.error) return setErr('ka-error', r.error);
+      kaUi.conn = r.connection; renderKaDevices(); loadKaBanner();
     });
     $id('ka-diag-copy').addEventListener('click', () => {
       const t = $id('ka-diag-out').value; if (t) navigator.clipboard?.writeText(t).then(() => toast('📋 Diagnose kopiert'));

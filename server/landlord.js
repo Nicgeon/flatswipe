@@ -12,8 +12,6 @@
  * Die Daten sind sensibel: jeder Zugriff ist auf den eigenen Vermieter beschränkt.
  */
 const { extract } = require('./ll-extract');
-const secretbox = require('./secretbox');
-const ka = require('./ka-browser');
 const Templates = require('./ll-templates');
 
 const DEFAULT_STAGES = [
@@ -48,7 +46,8 @@ function init(db, { dbAll, dbGet, dbRun }) {
       sent_at DATETIME DEFAULT CURRENT_TIMESTAMP, ext_id TEXT, status TEXT DEFAULT 'done',
       UNIQUE (contact_id, ext_id)
     );
-    -- Verbindung zum Kleinanzeigen-Konto: Passwort und Sitzung nur verschlüsselt (secretbox.js)
+    -- Kleinanzeigen-Anschluss (Browser-Erweiterung, ll-extension.js): Status, letzter Abgleich, Diagnose.
+    -- password_enc/state_enc stammen vom früheren Server-Browser und bleiben leer.
     CREATE TABLE IF NOT EXISTS ll_connections (
       user_id INTEGER NOT NULL, kind TEXT NOT NULL, account TEXT DEFAULT '', password_enc TEXT, state_enc TEXT,
       status TEXT DEFAULT 'disconnected', last_error TEXT DEFAULT '', last_sync DATETIME, diagnose_json TEXT,
@@ -172,6 +171,17 @@ function init(db, { dbAll, dbGet, dbRun }) {
     }
     if (m.ext_id && dbGet('SELECT 1 FROM ll_messages WHERE contact_id=? AND ext_id=?', [c.id, String(m.ext_id)]))
       return { contactId: c.id, isNewContact, isNewMessage: false };
+    // Eigene Nachricht, die Flatswipe schon kennt (selbst festgehalten oder über die Erweiterung gesendet):
+    // nur die Kennung nachtragen statt doppelt anlegen
+    if (m.direction === 'out' && m.ext_id) {
+      const known = dbGet(`SELECT id, status FROM ll_messages WHERE contact_id=? AND direction='out' AND ext_id IS NULL AND TRIM(body)=TRIM(?)
+                           ORDER BY id LIMIT 1`, [c.id, String(m.body || '')]);
+      if (known) {
+        dbRun(`UPDATE ll_messages SET ext_id=?, status=CASE WHEN status IN ('queued','sending','failed') THEN 'sent' ELSE status END, error='' WHERE id=?`,
+          [String(m.ext_id), known.id]);
+        return { contactId: c.id, isNewContact, isNewMessage: false };
+      }
+    }
     const sentAt = m.sent_at || new Date().toISOString().replace('T', ' ').slice(0, 19);
     dbRun('INSERT INTO ll_messages (contact_id,direction,body,sent_at,ext_id) VALUES (?,?,?,?,?)',
       [c.id, m.direction === 'out' ? 'out' : 'in', String(m.body || '').slice(0, 20000), sentAt, m.ext_id ? String(m.ext_id) : null]);
@@ -208,7 +218,7 @@ function init(db, { dbAll, dbGet, dbRun }) {
 /**
  * HTTP-Schnittstellen unter /api/ll/… (nur mit eingeschaltetem Vermieter-Modus)
  */
-function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, requireAuth, dataDir }) {
+function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, requireAuth }) {
   const requireLandlord = (req, res, next) => {
     const u = dbGet('SELECT landlord FROM users WHERE id=?', [req.session.userId]);
     if (!u || !u.landlord) return res.status(403).json({ error: 'Vermieter-Modus ist nicht eingeschaltet' });
@@ -230,7 +240,7 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, requireAuth, dataDir }) 
   app.get('/api/ll/contacts/:id', guard, (req, res) => {
     const c = own('ll_contacts', req.params.id, req.session.userId);
     if (!c) return res.status(404).json({ error: 'Interessent nicht gefunden' });
-    const messages = dbAll('SELECT id, direction, body, sent_at, status FROM ll_messages WHERE contact_id=? ORDER BY sent_at, id', [c.id]);
+    const messages = dbAll('SELECT id, direction, body, sent_at, status, error FROM ll_messages WHERE contact_id=? ORDER BY sent_at, id', [c.id]);
     const ad = c.ad_id ? dbGet('SELECT * FROM ll_ads WHERE id=?', [c.ad_id]) : null;
     const profile = ll.parse(c.profile_json, {});
     // Vorschläge nur für Angaben, die im Profil noch fehlen bzw. abweichen
@@ -540,88 +550,6 @@ ${body || '<p>Keine Einträge.</p>'}
 <script src="/js/ll-print.js"></script></body></html>`);
   });
 
-  // ── Kleinanzeigen-Konto verbinden (ka-browser.js) ──
-  const conn = uid => dbGet("SELECT * FROM ll_connections WHERE user_id=? AND kind='kleinanzeigen'", [uid]);
-  const connView = c => c ? { status: c.status, account: c.account, last_error: c.last_error, last_sync: c.last_sync,
-                              remembers_password: !!c.password_enc, has_session: !!c.state_enc, diagnose: c.diagnose_json ? JSON.parse(c.diagnose_json) : null }
-                          : { status: 'disconnected', account: '', remembers_password: false, has_session: false, diagnose: null };
-  const setConn = (uid, fields) => {
-    if (!conn(uid)) dbRun("INSERT INTO ll_connections (user_id, kind) VALUES (?, 'kleinanzeigen')", [uid]);
-    const keys = Object.keys(fields);
-    dbRun(`UPDATE ll_connections SET ${keys.map(k => `${k}=?`).join(', ')}, updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND kind='kleinanzeigen'`,
-      [...keys.map(k => fields[k]), uid]);
-    saveDb();
-  };
-
-  app.get('/api/ll/ka', guard, (req, res) => {
-    res.json({ connection: connView(conn(req.session.userId)), login: ka.loginState(req.session.userId), browser: !!ka.chromiumPath() });
-  });
-
-  app.post('/api/ll/ka/login', guard, async (req, res) => {
-    const uid = req.session.userId;
-    const b = req.body || {};
-    const old = conn(uid);
-    const email = str(b.email, 254) || (old && old.account) || '';
-    let password = typeof b.password === 'string' ? b.password.slice(0, 200) : '';
-    if (!password && old && old.password_enc) password = secretbox.open(dataDir, old.password_enc) || '';
-    if (!email.includes('@')) return res.status(400).json({ error: 'Bitte die E-Mail deines Kleinanzeigen-Kontos angeben' });
-    setConn(uid, { account: email, status: 'login', last_error: '',
-                   password_enc: b.remember === false ? null : (password ? secretbox.seal(dataDir, password) : (old && old.password_enc) || null) });
-    try {
-      await ka.startLogin(uid, { email, password, onDone: async state => {
-        setConn(uid, { state_enc: secretbox.seal(dataDir, state), status: 'connected', last_error: '' });
-        console.log(`[Kleinanzeigen] Nutzer ${uid} verbunden`);
-      }, onError: async msg => { const c = conn(uid); setConn(uid, { status: c && c.state_enc ? 'needs_login' : 'error', last_error: msg }); saveDb(); } });
-      res.json({ success: true, login: ka.loginState(uid) });
-    } catch (e) {
-      setConn(uid, { status: 'error', last_error: e.message });
-      res.status(500).json({ error: e.message });
-    }
-  });
-
-  app.get('/api/ll/ka/screen', guard, async (req, res) => {
-    const img = await ka.screenshot(req.session.userId).catch(() => null);
-    if (!img) return res.status(204).end();
-    res.set('Cache-Control', 'no-store').type('image/jpeg').send(img);
-  });
-
-  app.post('/api/ll/ka/input', guard, async (req, res) => {
-    try { await ka.input(req.session.userId, req.body || {}); res.json({ success: true, login: ka.loginState(req.session.userId) }); }
-    catch (e) { res.status(400).json({ error: e.message }); }
-  });
-
-  app.post('/api/ll/ka/cancel', guard, async (req, res) => {
-    const uid = req.session.userId;
-    await ka.endLogin(uid);
-    const c = conn(uid);
-    if (c && c.status === 'login') setConn(uid, { status: c.state_enc ? 'connected' : 'disconnected' });
-    res.json({ success: true, connection: connView(conn(uid)) });
-  });
-
-  // Diagnose: nur Aufbau (Adressen ohne IDs, Feldnamen, Typen) – zum Weitergeben an die Entwicklung
-  app.post('/api/ll/ka/diagnose', guard, async (req, res) => {
-    const uid = req.session.userId;
-    const c = conn(uid);
-    const state = c && secretbox.open(dataDir, c.state_enc);
-    if (!state) return res.status(400).json({ error: 'Erst mit Kleinanzeigen verbinden' });
-    try {
-      const d = await ka.diagnose(state);
-      const result = { at: new Date().toISOString(), loggedOut: d.loggedOut, page: d.page, responses: d.responses, domHints: d.domHints };
-      setConn(uid, d.loggedOut ? { status: 'needs_login', diagnose_json: JSON.stringify(result) }
-                               : { state_enc: secretbox.seal(dataDir, d.state), diagnose_json: JSON.stringify(result) });
-      res.json({ success: true, diagnose: result });
-    } catch (e) {
-      res.status(500).json({ error: `Diagnose fehlgeschlagen: ${e.message}` });
-    }
-  });
-
-  app.delete('/api/ll/ka', guard, async (req, res) => {
-    await ka.endLogin(req.session.userId);
-    dbRun("DELETE FROM ll_connections WHERE user_id=? AND kind='kleinanzeigen'", [req.session.userId]);
-    saveDb();
-    res.json({ success: true, connection: connView(null) });
-  });
-
   // ── Anzeigen ──
   app.post('/api/ll/ads', guard, (req, res) => {
     const uid = req.session.userId;
@@ -650,6 +578,7 @@ ${body || '<p>Keine Einträge.</p>'}
     saveDb();
     res.json({ success: true, ad: dbGet('SELECT * FROM ll_ads WHERE id=?', [a.id]) });
   });
+  return { guard };
 }
 
 module.exports = { init, routes, DEFAULT_STAGES, PROFILE_TEXT, PROFILE_DOCS };

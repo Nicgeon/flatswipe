@@ -12,12 +12,10 @@ name: Container-Image
 #   → das Image wird als :vX.Y.Z gebaut, dazu
 #       :latest bei einem normalen Release,
 #       :beta   bei einer Vorabversion ("Set as a pre-release").
-#   → zusätzlich die Vermieter-Variante mit Chromium (Kleinanzeigen-Chat), gleiche Tags mit
-#     "-vermieter": :vX.Y.Z-vermieter, :latest-vermieter bzw. :beta-vermieter.
 #
 # Von Hand: Actions-Tab → "Container-Image" → "Run workflow" baut den gewählten
 # Branch mit der Version aus package.json als :vX.Y.Z und :latest.
-# Mit "Test-Tag" (z. B. test) stattdessen NUR :test und :test-vermieter –
+# Mit "Test-Tag" (z. B. test) stattdessen NUR :test –
 # zum Ausprobieren eines Branches, ohne :latest oder eine Version zu überschreiben.
 # Keine Secrets nötig: angemeldet wird mit dem GITHUB_TOKEN des Workflows.
 # Beim ersten Veröffentlichen ist das Paket privat – unter Packages → flatswipe →
@@ -32,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Test-Tag (leer = Version + latest). Gebaut wird nur :<tag> und :<tag>-vermieter'
+        description: 'Test-Tag (leer = Version + latest). Gebaut wird nur :<tag>'
         required: false
         default: ''
 
@@ -90,7 +88,7 @@ jobs:
           echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
           echo "beta=$BETA" >> "$GITHUB_OUTPUT"
           echo "custom=$CUSTOM" >> "$GITHUB_OUTPUT"
-          if [ -n "$CUSTOM" ]; then echo "::notice::Baue nur :$CUSTOM und :$CUSTOM-vermieter."; exit 0; fi
+          if [ -n "$CUSTOM" ]; then echo "::notice::Baue nur :$CUSTOM."; exit 0; fi
           echo "::notice::Baue :v$V$([ "$LATEST" = true ] && echo ' und :latest')$([ "$BETA" = true ] && echo ' und :beta')."
 
       - name: Anmelden bei ghcr.io
@@ -128,29 +126,3 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
-      - name: Tags der Vermieter-Variante
-        id: meta_ll
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.IMAGE }}
-          flavor: |
-            latest=false
-            suffix=-vermieter
-          tags: |
-            type=raw,value=v${{ steps.ver.outputs.version }},enable=${{ steps.ver.outputs.custom == '' }}
-            type=raw,value=latest,enable=${{ steps.ver.outputs.latest == 'true' }}
-            type=raw,value=beta,enable=${{ steps.ver.outputs.beta == 'true' }}
-            type=raw,value=${{ steps.ver.outputs.custom }},enable=${{ steps.ver.outputs.custom != '' }}
-
-      - name: Build und Push (Vermieter-Variante mit Chromium)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          build-args: WITH_BROWSER=true
-          tags: ${{ steps.meta_ll.outputs.tags }}
-          labels: ${{ steps.meta_ll.outputs.labels }}
-          cache-from: type=gha,scope=vermieter
-          cache-to: type=gha,mode=max,scope=vermieter

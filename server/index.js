@@ -19,6 +19,7 @@ const { computeClusters } = require('./dedupe');
 const Categories = require('../public/js/categories');
 const Searches = require('./searches');
 const Landlord = require('./landlord');
+const LlExtension = require('./ll-extension');
 const poller = require('./poller');
 const { pollSearchJob, checkExistingListings, detectPlatform, detectCategory, scrapeListing, validateSearchUrl, isUrlAllowed, safeAgentFor, safeHttpsAgent } = require('./poller');
 const mailer     = require('./mailer');
@@ -400,6 +401,7 @@ async function initDb() {
   // Vermieter-Modus (Nachrichten von Interessenten organisieren), pro Konto zuschaltbar
   migrate("ALTER TABLE users       ADD COLUMN landlord        INTEGER DEFAULT 0");
   ll = Landlord.init(db, { dbAll, dbGet, dbRun });
+  LlExtension.init(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS saved_searches (
       id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -664,6 +666,7 @@ app.use(helmet({
   },
 }));
 
+app.use('/api/ext', express.json({ limit: '2mb' }));   // Abgleich der Browser-Erweiterung (größere Pakete)
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static(path.join(__dirname, '../public')));
@@ -860,8 +863,12 @@ app.post('/api/auth/reset-password', authLimiter, async (req, res) => {
 // ── User settings ──────────────────────────────────────────
 // Vermieter-Bereich (server/landlord.js); ll wird in initDb angelegt
 let ll = null;
-Landlord.routes(app, new Proxy({}, { get: (_, k) => ll[k] }),
-  { dbAll, dbGet, dbRun, saveDb: (...a) => saveDb(...a), requireAuth, dataDir: path.dirname(path.resolve(dbPath)) });
+const llProxy = new Proxy({}, { get: (_, k) => ll[k] });
+const { guard: llGuard } = Landlord.routes(app, llProxy, { dbAll, dbGet, dbRun, saveDb: (...a) => saveDb(...a), requireAuth });
+// Kleinanzeigen-Chat über die Browser-Erweiterung (server/ll-extension.js)
+LlExtension.routes(app, llProxy, { dbAll, dbGet, dbRun, saveDb: (...a) => saveDb(...a), guard: llGuard,
+  pairLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
+    message: { error: 'Zu viele Kopplungsversuche – bitte in ein paar Minuten erneut versuchen' } }) });
 
 app.put('/api/user/landlord', requireAuth, (req, res) => {
   const enabled = req.body?.enabled === true;

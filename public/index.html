@@ -861,9 +861,10 @@
           <select id="ll-c-tpl" aria-label="Vorlage einfügen"><option value="">Vorlage einfügen …</option></select>
           <textarea id="ll-c-reply" rows="3" maxlength="20000" placeholder="Antwort schreiben …" aria-label="Antwort"></textarea>
           <div class="ll-reply-actions">
-            <span class="notify-sub">Direkt senden kommt mit dem Kleinanzeigen-Anschluss – bis dahin kopieren und dort abschicken.</span>
+            <span class="notify-sub" id="ll-c-reply-hint"></span>
             <button type="button" class="btn-ghost compact" id="ll-c-copy">Kopieren</button>
             <button type="button" class="btn-secondary compact" id="ll-c-sent">Als gesendet festhalten</button>
+            <button type="button" class="btn-primary btn-compact" id="ll-c-send" hidden>Senden</button>
           </div>
         </div>
       </section>
@@ -882,45 +883,48 @@
   </div>
 </div>
 
-<!-- Kleinanzeigen verbinden -->
+<!-- Kleinanzeigen-Chat: Browser-Erweiterung einrichten -->
 <div id="ka-sheet" class="modal sheet" style="display:none">
-  <div class="modal-card sheet-card ka-card" role="dialog" aria-modal="true" aria-labelledby="ka-title">
-    <div class="sheet-head"><h3 id="ka-title">Mit Kleinanzeigen verbinden</h3>
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="ka-title">
+    <div class="sheet-head"><h3 id="ka-title">Kleinanzeigen-Chat verbinden</h3>
       <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
-    <div id="ka-step-form">
-      <p class="notify-sub">Flatswipe meldet sich in einem Browser auf dem Server bei Kleinanzeigen an und holt deine Nachrichten ab.
-        Kleinanzeigen sieht automatisierte Zugriffe nicht gern – <b>zum Ausprobieren am besten ein Testkonto</b> nehmen.</p>
-      <div class="field-group"><label for="ka-email">E-Mail deines Kleinanzeigen-Kontos</label><input type="email" id="ka-email" maxlength="254" autocomplete="off"></div>
-      <div class="field-group"><label for="ka-password">Passwort</label><input type="password" id="ka-password" maxlength="200" autocomplete="off"></div>
-      <label class="ll-doc"><input type="checkbox" id="ka-remember" checked> Passwort verschlüsselt speichern (für automatische Neuanmeldung)</label>
-      <button type="button" class="btn-primary" id="ka-start">Anmelden</button>
-      <p class="form-error" id="ka-error"></p>
+    <p class="notify-sub">Die Flatswipe-Erweiterung läuft in <b>deinem</b> Browser, in dem du ganz normal bei Kleinanzeigen angemeldet bist.
+      Sie holt alle 5 Minuten neue Anfragen hierher und verschickt deine Antworten – solange der Browser offen ist. Flatswipe bekommt dafür kein Kleinanzeigen-Passwort.
+      <b>Diese erste Version koppelt und zeichnet die Diagnose auf</b>; Abholen und Senden kommen mit dem nächsten Update.</p>
+
+    <div class="section-label">1 · Erweiterung installieren</div>
+    <a class="btn-secondary ka-dl" id="ka-download" href="/api/ll/ka/extension.zip" download>Erweiterung herunterladen (ZIP)</a>
+    <details class="ka-howto"><summary>Chrome, Edge, Brave</summary>
+      <ol><li>ZIP entpacken</li><li><code>chrome://extensions</code> öffnen (Edge: <code>edge://extensions</code>)</li>
+        <li><b>Entwicklermodus</b> einschalten</li><li><b>Entpackte Erweiterung laden</b> → den entpackten Ordner wählen</li></ol></details>
+    <details class="ka-howto"><summary>Firefox</summary>
+      <ol><li><code>about:debugging#/runtime/this-firefox</code> öffnen</li><li><b>Temporäres Add-on laden</b> → die ZIP-Datei wählen</li></ol>
+      <p class="notify-sub">So bleibt sie nur bis zum Neustart von Firefox. Eine signierte Fassung zum dauerhaften Installieren (auch für Firefox auf Android) folgt.</p></details>
+
+    <div class="section-label">2 · Koppeln</div>
+    <p class="notify-sub">Schlüssel erzeugen, kopieren und im Menü der Erweiterung (Flatswipe-Symbol in der Browserleiste) einfügen.</p>
+    <button type="button" class="btn-primary" id="ka-pair-new">Kopplungsschlüssel erzeugen</button>
+    <div id="ka-pair-box" class="ka-pair" hidden>
+      <input type="text" id="ka-pair-key" readonly aria-label="Kopplungsschlüssel">
+      <button type="button" class="btn-secondary compact" id="ka-pair-copy">Kopieren</button>
+      <small class="notify-sub" id="ka-pair-exp"></small>
     </div>
-    <div id="ka-step-live" hidden>
-      <p class="notify-sub" id="ka-live-status">Flatswipe trägt E-Mail und Passwort ein. Fragt Kleinanzeigen nach einer Bestätigung (Captcha, Code), klick und tipp einfach hier im Bild.</p>
-      <div class="ka-screen-wrap"><img id="ka-screen" alt="Kleinanzeigen-Anmeldung (live)" width="1000" height="760"></div>
-      <div class="ka-controls">
-        <input type="text" id="ka-type" maxlength="200" placeholder="Text eingeben (z. B. Code)" aria-label="Text an die Seite senden">
-        <button type="button" class="btn-secondary compact" id="ka-type-send">Tippen</button>
-        <button type="button" class="btn-ghost compact" data-ka-key="Enter">Enter</button>
-        <button type="button" class="btn-ghost compact" data-ka-key="Tab">Tab</button>
-        <button type="button" class="btn-ghost compact" data-ka-key="Backspace" aria-label="Löschen">⌫</button>
-        <button type="button" class="btn-ghost compact" data-ka-scroll="-400" aria-label="Nach oben scrollen">↑</button>
-        <button type="button" class="btn-ghost compact" data-ka-scroll="400" aria-label="Nach unten scrollen">↓</button>
-      </div>
-      <button type="button" class="btn-ghost" id="ka-cancel">Abbrechen</button>
-    </div>
+
+    <div class="section-label">Verbundene Geräte</div>
+    <div id="ka-devices"></div>
+    <p class="form-error" id="ka-error"></p>
   </div>
 </div>
 
-<!-- Diagnose -->
+<!-- Diagnose (zeichnet die Erweiterung auf) -->
 <div id="ka-diag-sheet" class="modal sheet" style="display:none">
   <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="ka-diag-title">
     <div class="sheet-head"><h3 id="ka-diag-title">Diagnose</h3>
       <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
-    <p class="notify-sub">Öffnet deine Kleinanzeigen-Nachrichten und zeichnet nur den <b>Aufbau</b> auf: Adressen ohne IDs, Feldnamen und Typen –
-      keine Namen, keine Texte. Daraus baut die Entwicklung den Abruf. Bitte unten kopieren und weitergeben.</p>
-    <button type="button" class="btn-primary" id="ka-diag-run">Diagnose starten</button>
+    <p class="notify-sub">Im Menü der Erweiterung <b>Aufzeichnen</b> einschalten, dann bei Kleinanzeigen die Nachrichten öffnen, eine Unterhaltung öffnen
+      und eine kurze Antwort senden. Danach in der Erweiterung <b>An Flatswipe senden</b>. Aufgezeichnet wird nur der <b>Aufbau</b> der Anfragen –
+      Adressen ohne IDs, Feldnamen und Typen, keine Namen oder Texte. Bitte unten kopieren und weitergeben.</p>
+    <p class="notify-sub" id="ka-diag-when"></p>
     <textarea id="ka-diag-out" rows="12" readonly aria-label="Ergebnis der Diagnose"></textarea>
     <button type="button" class="btn-secondary" id="ka-diag-copy">Kopieren</button>
   </div>
