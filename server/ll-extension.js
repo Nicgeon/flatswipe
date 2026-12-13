@@ -71,6 +71,18 @@ function cleanUrl(u) {
   const q = query ? query.split('&').map(kv => cleanKey(kv.split('=')[0])).filter(Boolean).join('&') : '';
   return q ? `${p}?${q}` : p;
 }
+// Werte nur für harmlose Angaben (Client-Kennung, Formate, Seiten-/Schalter-Parameter) – gleiche Regeln wie in der Erweiterung
+const VALUE_KEYS = /^\??(x-ecg-user-agent|accept|content-type|x-requested-with|page|size|include|contentWarnings|warnPhoneNumber|warnEmail|warnBankDetails|v|action|source)$/i;
+function cleanValues(v) {
+  const out = {};
+  if (!v || typeof v !== 'object') return out;
+  for (const k of Object.keys(v).slice(0, 20)) {
+    const val = v[k];
+    if (VALUE_KEYS.test(k) && typeof val === 'string' && /^[A-Za-z0-9._,:/ ;=+-]{1,80}$/.test(val) && !/\d{5,}/.test(val)) out[k] = val;
+  }
+  return out;
+}
+
 // Zähler der Erweiterung (nur Zahlen): lief das Seitenskript, was hat es gesehen
 const STAT_KEYS = ['aktiv', 'fetch', 'xhr', 'ws', 'geladen', 'uebersprungen', 'adresse_als_objekt', 'worker', 'service_worker'];
 
@@ -85,12 +97,19 @@ function cleanDiagnose(b) {
     version: String(b.version || '').slice(0, 20),
     pages: (Array.isArray(b.pages) ? b.pages : []).slice(0, 20).map(cleanUrl),
     captures: caps.map(c => ({
-      kind: ['xhr', 'ws', 'res'].includes(c.kind) ? c.kind : 'fetch',
+      kind: ['xhr', 'ws', 'res', 'cookie'].includes(c.kind) ? c.kind : 'fetch',
       method: String(c.method || 'GET').toUpperCase().replace(/[^A-Z-]/g, '').slice(0, 16),
       url: cleanUrl(c.url),
       status: Number.isInteger(c.status) ? c.status : 0,
       count: Number.isInteger(c.count) ? Math.min(c.count, 9999) : 1,
       reqHeaders: (Array.isArray(c.reqHeaders) ? c.reqHeaders : []).slice(0, 30).map(h => String(h).toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 60)),
+      ...(c.auth && typeof c.auth === 'object' ? { auth: {
+        scheme: /^[A-Za-z]{1,12}$/.test(c.auth.scheme) ? c.auth.scheme : '',
+        shape: c.auth.shape === 'jwt' ? 'jwt' : 'opaque',
+        len: Number.isFinite(c.auth.len) ? Math.min(Math.max(0, Math.round(c.auth.len / 50) * 50), 5000) : 0 } } : {}),
+      values: cleanValues(c.values),
+      credentials: c.credentials === 'include' || c.credentials === 'same-origin' || c.credentials === 'omit' ? c.credentials : '',
+      resHeaders: (Array.isArray(c.resHeaders) ? c.resHeaders : []).slice(0, 40).map(h => String(h).toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 60)),
       reqType: String(c.reqType || '').slice(0, 40),
       req: cleanShape(c.req ?? 'leer'),
       resType: String(c.resType || '').slice(0, 40),

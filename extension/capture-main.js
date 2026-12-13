@@ -39,14 +39,41 @@
       return [Object.prototype.toString.call(body).slice(8, -1), 'unbekannt'];
     } catch (_) { return ['', 'unbekannt']; }
   }
-  function headerNames(h) {
+  function headerPairs(h) {
     try {
       if (!h) return [];
-      if (h instanceof Headers) return [...h.keys()];
-      if (Array.isArray(h)) return h.map(x => x[0]);
-      return Object.keys(h);
+      if (h instanceof Headers) return [...h.entries()];
+      if (Array.isArray(h)) return h.map(x => [x[0], x[1]]);
+      return Object.keys(h).map(k => [k, h[k]]);
     } catch (_) { return []; }
   }
+  // Werte nur für diese harmlosen Angaben (Kennung des Web-Clients, Formate, Seiten-/Schalter-Parameter) –
+  // und nur, wenn sie wie eine Einstellung aussehen (keine langen Zahlen, kein @)
+  const VALUE_KEYS = /^(x-ecg-user-agent|accept|content-type|x-requested-with|page|size|include|contentWarnings|warnPhoneNumber|warnEmail|warnBankDetails|v|action|source)$/i;
+  const safeValue = v => (typeof v === 'string' && /^[A-Za-z0-9._,:\/ ;=+-]{1,80}$/.test(v) && !/\d{5,}/.test(v) ? v : null);
+  // Anmelde-Kopfzeile: nur Art und Form, niemals der Wert
+  const authInfo = v => {
+    const m = /^(\S+)\s+(\S+)$/.exec(String(v || ''));
+    const tok = m ? m[2] : String(v || '');
+    return { scheme: m ? m[1].slice(0, 12) : '', shape: /^[\w-]+\.[\w-]+\.[\w-]+$/.test(tok) ? 'jwt' : 'opaque', len: Math.round(tok.length / 50) * 50 };
+  };
+  function headerInfo(h, extra) {
+    const names = [], values = {}; let auth = null;
+    for (const [k, v] of headerPairs(h)) {
+      names.push(k);
+      if (/^authorization$/i.test(k)) auth = authInfo(v);
+      else if (VALUE_KEYS.test(k) && safeValue(v)) values[k.toLowerCase()] = safeValue(v);
+    }
+    return { reqHeaders: names, auth, values: Object.assign(values, extra) };
+  }
+  function queryValues(u) {
+    const out = {};
+    try { new URL(u, location.href).searchParams.forEach((v, k) => { if (VALUE_KEYS.test(k) && safeValue(v)) out['?' + k] = safeValue(v); }); } catch (_) {}
+    return out;
+  }
+  const isKa = u => { try { return /(^|\.)kleinanzeigen\.de$/.test(new URL(u, location.href).hostname); } catch (_) { return false; } };
+  const resHeaderNames = (h, url) => { try { return isKa(url) ? [...h.keys()] : []; } catch (_) { return []; } };
+  const xhrHeaderNames = (x, url) => { try { return isKa(url) ? x.getAllResponseHeaders().trim().split(/\r?\n/).map(l => l.split(':')[0].trim().toLowerCase()).filter(Boolean) : []; } catch (_) { return []; } };
   // als Text weitergeben: Firefox reicht Objekte aus der Seite nicht zuverlässig an die Erweiterung durch
   const post = cap => { try { window.postMessage({ __flatswipe: 'cap', json: JSON.stringify(cap) }, location.origin); } catch (_) {} };
   // Zähler (nur Zahlen) – zeigen in der Diagnose, ob dieses Skript lief und was es gesehen hat
@@ -79,10 +106,11 @@
       else {
         const method = (init && init.method) || (input && input.method) || 'GET';
         const [reqType, req] = bodyShape(init && init.body);
-        const reqHeaders = headerNames((init && init.headers) || (input && input.headers));
+        const hi = headerInfo((init && init.headers) || (input && input.headers), queryValues(url));
+        const cred = (init && init.credentials) || (input && input.credentials) || '';
         p.then(async r => {
           const [resType, res] = await resShape(r.headers.get('content-type'), () => r.clone().text());
-          post({ kind: 'fetch', method, url: scrubUrl(url), status: r.status, reqHeaders, reqType, req, resType, res });
+          post({ kind: 'fetch', method, url: scrubUrl(url), status: r.status, ...hi, credentials: cred, resHeaders: resHeaderNames(r.headers, url), reqType, req, resType, res });
         }).catch(() => {});
       }
     } catch (_) {}
@@ -92,7 +120,7 @@
   // XMLHttpRequest
   const XO = XMLHttpRequest.prototype.open, XS = XMLHttpRequest.prototype.send, XH = XMLHttpRequest.prototype.setRequestHeader;
   XMLHttpRequest.prototype.open = function (method, url) { try { this.__fs = { method, url: String(url), headers: [] }; } catch (_) {} return XO.apply(this, arguments); };
-  XMLHttpRequest.prototype.setRequestHeader = function (name) { try { this.__fs && this.__fs.headers.push(name); } catch (_) {} return XH.apply(this, arguments); };
+  XMLHttpRequest.prototype.setRequestHeader = function (name, value) { try { this.__fs && this.__fs.headers.push([name, value]); } catch (_) {} return XH.apply(this, arguments); };
   XMLHttpRequest.prototype.send = function (body) {
     try {
       const fs = this.__fs;
@@ -104,7 +132,8 @@
           try {
             const text = this.responseType === '' || this.responseType === 'text' ? this.responseText : this.responseType === 'json' ? JSON.stringify(this.response) : '';
             const [resType, res] = await resShape(this.getResponseHeader('content-type'), async () => text);
-            post({ kind: 'xhr', method: fs.method, url: scrubUrl(fs.url), status: this.status, reqHeaders: fs.headers, reqType, req, resType, res });
+            post({ kind: 'xhr', method: fs.method, url: scrubUrl(fs.url), status: this.status, ...headerInfo(fs.headers, queryValues(fs.url)),
+                   credentials: this.withCredentials ? 'include' : '', resHeaders: xhrHeaderNames(this, fs.url), reqType, req, resType, res });
           } catch (_) {}
         });
       }
@@ -136,5 +165,13 @@
     Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
   }
 
+  // Namen der Cookies, die nach Anmeldung/Token aussehen (nur Namen, keine Werte)
+  setTimeout(() => {
+    try {
+      const names = document.cookie.split(';').map(c => c.split('=')[0].trim()).filter(n => /token|auth|access|jwt|sess|csrf|xsrf/i.test(n));
+      const o = {}; names.slice(0, 20).forEach(n => { o[n] = 'string'; });
+      post({ kind: 'cookie', method: 'NAMES', url: location.origin, status: 0, reqHeaders: [], reqType: '', req: 'leer', resType: '', res: o });
+    } catch (_) {}
+  }, 1500);
   postStats(true);
 })();

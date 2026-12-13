@@ -95,7 +95,9 @@ const ext = token => async (method, p, body) => {
   // diagnose: structure only, cleaned again on the server
   r = await E('POST', '/api/ext/diagnose', { version: '0.1.0', pages: ['/m-nachrichten.html?conversationId=abcdef1234567890'],
     captures: [{ kind: 'fetch', method: 'get', url: 'https://gateway.example.de/messagebox/api/users/123456789/conversations?page=0&email=kim@example.org',
-      status: 200, reqHeaders: ['Authorization', 'X-Thing'], res: { conversations: [{ id: 'Kim Meyer', 'kim@example.org': 'string', text: 'Hallo du' }], total: 3 } }],
+      status: 200, reqHeaders: ['Authorization', 'X-Thing'], res: { conversations: [{ id: 'Kim Meyer', 'kim@example.org': 'string', text: 'Hallo du' }], total: 3 },
+      auth: { scheme: 'Bearer', shape: 'jwt', len: 812, token: 'eyJgeheim' }, credentials: 'include', resHeaders: ['Content-Type', 'Authorization'],
+      values: { 'x-ecg-user-agent': 'messagebox-web-1.2', '?page': '0', '?size': 'kim@example.org', '?include': '1234567890', authorization: 'Bearer eyJgeheim', cookie: 'sid=geheim' } }],
     dom: ['conversation-list', 'kim@example.org'] });
   ok(r.success && r.captures === 1, 'diagnose received');
   st = await V('GET', '/api/ll/ka');
@@ -103,6 +105,11 @@ const ext = token => async (method, p, body) => {
   ok(st.connection.diagnose.captures[0].url === 'https://gateway.example.de/messagebox/api/users/:id/conversations?page&email', 'URL without ids and query values: ' + st.connection.diagnose.captures[0].url);
   ok(!/Kim|kim@|Hallo|123456789|abcdef1234567890/.test(dump), 'no names, e-mails, texts or ids survive: ' + dump);
   ok(st.connection.diagnose.captures[0].reqHeaders.join() === 'authorization,x-thing', 'header names only');
+  const c0 = st.connection.diagnose.captures[0];
+  ok(JSON.stringify(c0.auth) === '{"scheme":"Bearer","shape":"jwt","len":800}', 'authorization: only scheme, shape and rough length ' + JSON.stringify(c0.auth));
+  ok(JSON.stringify(c0.values) === '{"x-ecg-user-agent":"messagebox-web-1.2","?page":"0"}', 'values only for harmless keys, e-mails/long numbers/tokens dropped ' + JSON.stringify(c0.values));
+  ok(c0.credentials === 'include' && c0.resHeaders.join() === 'content-type,authorization', 'credentials mode and response header names');
+  ok(!/geheim|eyJ/.test(dump), 'no token or cookie value survives');
 
   // isolation
   ok((await X('GET', '/api/ll/ka')).connection.devices.length === 0 && !(await X('GET', '/api/ll/ka')).connection.diagnose, 'other landlord sees nothing');

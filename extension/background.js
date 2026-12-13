@@ -99,7 +99,13 @@ async function addCapture(cap, page) {
     if (i >= 0) captures.splice(i, 1);
   }
   const old = captures.find(c => capKey(c) === capKey(cap));
-  if (old) { old.count = (old.count || 1) + 1; if (old.res === 'leer' || old.res === 'unbekannt') old.res = cap.res; }
+  if (old) {
+    old.count = (old.count || 1) + 1;
+    if (old.res === 'leer' || old.res === 'unbekannt') old.res = cap.res;
+    old.values = { ...(old.values || {}), ...(cap.values || {}) };
+    old.resHeaders = [...new Set([...(old.resHeaders || []), ...(cap.resHeaders || [])])].slice(0, 40);
+    if (!old.auth && cap.auth) old.auth = cap.auth;
+  }
   else if (captures.length < MAX_CAPTURES || isKa(cap.url)) {
     if (captures.length >= MAX_CAPTURES) { const j = captures.findIndex(c => !isKa(c.url)); if (j < 0) return addPage(page); captures.splice(j, 1); }
     captures.push({ ...cap, count: 1 });

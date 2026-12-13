@@ -56,7 +56,7 @@ const EXT = path.join(__dirname, '..', '..', 'extension');
         <script>
           fetch(new URL('/messagebox/api/users/987654321/unread?u=kim@example.org', 'https://gateway.kleinanzeigen.de'));
           navigator.sendBeacon('/api/track/123456789', 'x');
-          fetch('https://gateway.kleinanzeigen.de/messagebox/api/users/987654321/conversations?page=0&size=10', { headers: { Authorization: 'Bearer geheim' } })
+          fetch('https://gateway.kleinanzeigen.de/messagebox/api/users/987654321/conversations?page=0&size=10', { headers: { Authorization: 'Bearer eyJhbGciOi.eyJzdWIiOiJnZWhlaW0.c2lnbmF0dXJl', 'X-ECG-User-Agent': 'messagebox-web-1', Accept: 'application/json' } })
             .then(r => r.json()).then(d => { document.getElementById('out').textContent = d.conversations[0].buyerName; document.body.dataset.list = '1'; });
           const x = new XMLHttpRequest();
           x.open('POST', '/api/conversations/abcdef1234567890/messages'); x.setRequestHeader('Content-Type', 'application/json');
@@ -105,6 +105,9 @@ const EXT = path.join(__dirname, '..', '..', 'extension');
     const list = dg.captures.find(c => /gateway\.kleinanzeigen\.de\/messagebox\/api\/users\/:id\/conversations\?page&size$/.test(c.url));
     ok(list && list.reqHeaders.includes('authorization') && list.res.conversations._list === 1 && list.res.conversations._item.buyerName === 'string',
        'conversation list: URL without ids, header names, field names and types');
+    ok(list.auth && list.auth.scheme === 'Bearer' && list.auth.shape === 'jwt' && list.values['x-ecg-user-agent'] === 'messagebox-web-1' && list.values['?page'] === '0' && list.values['?size'] === '10',
+       'conversation list: auth scheme/shape (no value), client id and paging values ' + JSON.stringify([list.auth, list.values]));
+    ok(list.resHeaders.includes('content-type'), 'response header names of Kleinanzeigen requests');
     const send = dg.captures.find(c => c.kind === 'xhr' && c.method === 'POST');
     ok(send && send.url === 'https://www.kleinanzeigen.de/api/conversations/:id/messages' && send.reqType === 'json' && send.req.message === 'string' && send.status === 201,
        'sending a message: shape of the request body');
@@ -116,7 +119,7 @@ const EXT = path.join(__dirname, '..', '..', 'extension');
     ok(dg.stats && dg.stats.aktiv >= 1 && dg.stats.fetch >= 2 && dg.stats.xhr >= 1 && dg.stats.adresse_als_objekt >= 1, 'counters show the page script ran: ' + JSON.stringify(dg.stats));
     ok(dg.captures.findIndex(c => !/kleinanzeigen\.de/.test(c.url)) === -1 || dg.captures.findIndex(c => !/kleinanzeigen\.de/.test(c.url)) > dg.captures.findIndex(c => /kleinanzeigen\.de/.test(c.url)), 'Kleinanzeigen requests listed first');
     const dump = JSON.stringify(dg);
-    ok(!/Kim|kim@|Hallo|Dienstag|geheim|987654321|3579806205|abcdef1234567890|998877665544/.test(dump), 'nothing personal or secret in the diagnose');
+    ok(!/Kim|kim@|Hallo|Dienstag|geheim|eyJ|987654321|3579806205|abcdef1234567890|998877665544/.test(dump), 'nothing personal or secret in the diagnose');
 
     // trennen
     popup.once('dialog', d => d.accept());
