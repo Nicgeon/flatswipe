@@ -72,6 +72,8 @@ Images are built for `linux/amd64` and `linux/arm64` (hello, Raspberry Pi 👋):
 release, `:beta` the newest pre-release (for the brave 🧪), `:vX.Y.Z` a fixed version.
 Renting something out and want Flatswipe to sort your Kleinanzeigen messages? Switch on the landlord mode
 in your profile and connect the Flatswipe browser extension (see the landlord area for instructions).
+What applicants write (phone, household size, smoker, pets, income …) is filled into their profile automatically –
+only into empty fields, marked "aus Nachricht", never over something you entered yourself.
 
 No Docker? Node.js 22, then `npm ci && npm start`.
 

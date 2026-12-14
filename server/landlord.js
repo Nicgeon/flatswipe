@@ -12,15 +12,17 @@
  * Die Daten sind sensibel: jeder Zugriff ist auf den eigenen Vermieter beschränkt.
  */
 const { extract } = require('./ll-extract');
+const Profile = require('./ll-profile');
+const { portalOf } = require('./ll-mail-parse');
 const Templates = require('./ll-templates');
 
 const DEFAULT_STAGES = [
   ['Neu', 'open'], ['Angeschrieben', 'open'], ['Besichtigung', 'open'], ['Unterlagen da', 'open'],
   ['Zusage', 'won'], ['Absage', 'lost'],
 ];
-// Bewerberprofil: erlaubte Felder (Text, außer docs = Häkchen)
-const PROFILE_TEXT = ['phone', 'email', 'move_in', 'persons', 'occupation', 'income', 'cost_coverage', 'guarantor', 'pets', 'smoker', 'children'];
-const PROFILE_DOCS = ['schufa', 'income_proof', 'rent_free', 'id', 'self_disclosure'];
+// Bewerberprofil: Felder und ihre Typen stehen in ll-profile.js
+const PROFILE_TEXT = Profile.FIELDS;
+const PROFILE_DOCS = Profile.DOCS;
 const CHANNELS = ['kleinanzeigen', 'email', 'manual'];
 
 function init(db, { dbAll, dbGet, dbRun }) {
@@ -75,6 +77,17 @@ function init(db, { dbAll, dbGet, dbRun }) {
     try { db.run(sql); } catch (_) {}
   }
   const queuedHooks = [];   // Anschlüsse, die bei neuen wartenden Antworten sofort loslegen (E-Mail)
+
+  // Profil-Umbau: Raucher/Haustiere/Bürgschaft/Kostenübernahme dreistufig, Personen/Kinder/Einkommen als Zahl.
+  // Alte Freitexte werden umgesetzt; was nicht passt, hängt als Zeile an den Notizen (nichts geht verloren).
+  // Erkennbar am Marker _manual – wer ihn hat, ist schon umgestellt.
+  for (const c of dbAll('SELECT id, notes, profile_json FROM ll_contacts')) {
+    let raw; try { raw = JSON.parse(c.profile_json || '{}'); } catch (_) { raw = {}; }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Array.isArray(raw._manual)) continue;
+    const { profile, leftovers } = Profile.normalize(raw);
+    const notes = leftovers.length ? `${c.notes ? c.notes + '\n\n' : ''}Aus dem alten Profil:\n${leftovers.join('\n')}`.slice(0, 5000) : c.notes;
+    dbRun('UPDATE ll_contacts SET profile_json=?, notes=? WHERE id=?', [JSON.stringify(profile), notes || '', c.id]);
+  }
 
   function settingsOf(uid) {
     let s = dbGet('SELECT * FROM ll_settings WHERE user_id=?', [uid]);
@@ -265,6 +278,7 @@ function init(db, { dbAll, dbGet, dbRun }) {
       [c.id, m.direction === 'out' ? 'out' : 'in', String(m.body || '').slice(0, 20000), sentAt, m.ext_id ? String(m.ext_id) : null]);
     dbRun(`UPDATE ll_contacts SET last_message_at = MAX(COALESCE(last_message_at, ''), ?), updated_at = CURRENT_TIMESTAMP,
            unread = unread + ? WHERE id = ?`, [sentAt, m.direction === 'out' ? 0 : 1, c.id]);
+    if (m.direction !== 'out') autoFillContact(dbGet('SELECT * FROM ll_contacts WHERE id=?', [c.id]));
     // Automatische erste Antwort: neue Unterhaltung aus einem Anschluss, erste Vorlage mit "automatisch", die für die Anzeige gilt.
     // Sie wartet als "queued", bis der Anschluss sie verschickt.
     let autoReply = null;
@@ -298,16 +312,38 @@ function init(db, { dbAll, dbGet, dbRun }) {
   }
 
   const parse = (j, d) => { try { const v = JSON.parse(j); return v == null ? d : v; } catch (_) { return d; } };
+
+  // Profil eines Interessenten in gültiger Form (ohne interne Merker _manual)
+  const profileOf = c => Profile.normalize(parse(c.profile_json, {})).profile;
+  const publicProfile = p => { const { _manual, ...rest } = p; return rest; };
+
+  /**
+   * Angaben aus den Nachrichten des Interessenten in leere Profilfelder übernehmen (eindeutig, nie etwas
+   * Eingetragenes überschreiben); bei E-Mail-Unterhaltungen mit echter Absenderadresse auch die E-Mail.
+   * @returns { profile, filled: [Feld, …], suggestions } – suggestions = was noch offen/widersprüchlich ist
+   */
+  function autoFillContact(c, messages) {
+    const msgs = messages || dbAll("SELECT direction, body FROM ll_messages WHERE contact_id=? AND direction='in' ORDER BY sent_at, id", [c.id]);
+    const profile = profileOf(c);
+    const sugg = extract(msgs.filter(m => m.direction === 'in').map(m => m.body));
+    if (c.channel === 'email' && c.mail_ref && !portalOf(c.mail_ref) && !/^(no-?reply|donotreply|do-not-reply)@/i.test(c.mail_ref))
+      sugg.push({ field: 'email', label: 'E-Mail', value: c.mail_ref, note: '', snippet: 'Absender der E-Mail' });
+    const filled = Profile.autoFill(profile, sugg);
+    if (filled.length) dbRun('UPDATE ll_contacts SET profile_json=? WHERE id=?', [JSON.stringify(profile), c.id]);
+    return { profile, filled, suggestions: Profile.pending(profile, sugg) };
+  }
+
   function contactSummary(c) {
     const last = dbGet('SELECT body, direction, sent_at FROM ll_messages WHERE contact_id=? ORDER BY sent_at DESC, id DESC LIMIT 1', [c.id]);
     return {
       id: c.id, name: c.name, ad_id: c.ad_id, channel: c.channel, stage_id: c.stage_id, thumb: c.thumb,
       labels: parse(c.labels_json, []), unread: c.unread, last_message_at: c.last_message_at, created_at: c.created_at,
+      facts: Profile.facts(profileOf(c)),
       last: last ? { direction: last.direction, text: last.body.replace(/\s+/g, ' ').slice(0, 140), at: last.sent_at } : null,
     };
   }
 
-  return { stagesOf, adFor, importMessage, autoReplyIfFresh, contactSummary, parse, settingsOf, templatesOf, renderFor, addReply,
+  return { stagesOf, adFor, importMessage, autoReplyIfFresh, contactSummary, parse, profileOf, publicProfile, autoFillContact, settingsOf, templatesOf, renderFor, addReply,
            deleteContacts, expiredIds, purgeExpired, adCleanup, sendOptions, pickVia, onQueued, kickQueued };
 }
 
@@ -338,10 +374,11 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, requireAuth }) {
     if (!c) return res.status(404).json({ error: 'Interessent nicht gefunden' });
     const messages = dbAll('SELECT id, direction, body, sent_at, status, error, via FROM ll_messages WHERE contact_id=? ORDER BY sent_at, id', [c.id]);
     const ad = c.ad_id ? dbGet('SELECT * FROM ll_ads WHERE id=?', [c.ad_id]) : null;
-    const profile = ll.parse(c.profile_json, {});
-    // Vorschläge nur für Angaben, die im Profil noch fehlen bzw. abweichen
-    const suggestions = extract(messages.filter(m => m.direction === 'in').map(m => m.body))
-      .filter(s => String(profile[s.field] || '').toLowerCase() !== String(s.value).toLowerCase());
+    // Eindeutige Angaben aus den Nachrichten landen in leeren Feldern (auch bei älteren Unterhaltungen);
+    // Vorschläge bleiben nur, wo etwas widerspricht oder schon etwas anderes eingetragen ist
+    const filled = ll.autoFillContact(c, messages);
+    if (filled.filled.length) saveDb();
+    const profile = ll.publicProfile(filled.profile), suggestions = filled.suggestions;
     if (c.unread) dbRun('UPDATE ll_contacts SET unread=0 WHERE id=?', [c.id]);
     const so = ll.sendOptions(req.session.userId, c);
     res.json({ contact: { ...ll.contactSummary(c), unread: 0, notes: c.notes, profile }, ad, messages, suggestions,
@@ -379,20 +416,16 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, requireAuth }) {
       sets.push('ad_id=?'); vals.push(b.ad_id);
     }
     if (b.profile !== undefined) {
-      if (!b.profile || typeof b.profile !== 'object') return res.status(400).json({ error: 'Ungültiges Profil' });
-      const p = ll.parse(c.profile_json, {});
-      for (const k of PROFILE_TEXT) if (b.profile[k] !== undefined) p[k] = str(String(b.profile[k] ?? ''), 200);
-      if (b.profile.docs && typeof b.profile.docs === 'object') {
-        p.docs = p.docs || {};
-        for (const k of PROFILE_DOCS) if (b.profile.docs[k] !== undefined) p.docs[k] = !!b.profile.docs[k];
-      }
-      sets.push('profile_json=?'); vals.push(JSON.stringify(p));
+      if (!b.profile || typeof b.profile !== 'object' || Array.isArray(b.profile)) return res.status(400).json({ error: 'Ungültiges Profil' });
+      sets.push('profile_json=?'); vals.push(JSON.stringify(Profile.applyInput(ll.parse(c.profile_json, {}), b.profile).profile));
     }
     if (!sets.length) return res.json({ success: true });
     dbRun(`UPDATE ll_contacts SET ${sets.join(', ')}, updated_at=CURRENT_TIMESTAMP WHERE id=?`, [...vals, c.id]);
     saveDb();
     const fresh = dbGet('SELECT * FROM ll_contacts WHERE id=?', [c.id]);
-    res.json({ success: true, contact: { ...ll.contactSummary(fresh), notes: fresh.notes, profile: ll.parse(fresh.profile_json, {}) } });
+    const out = { success: true, contact: { ...ll.contactSummary(fresh), notes: fresh.notes, profile: ll.publicProfile(ll.profileOf(fresh)) } };
+    if (b.profile !== undefined) out.suggestions = ll.autoFillContact(fresh).suggestions;   // was nach der Änderung noch abweicht
+    res.json(out);
   });
 
   // Von Hand anlegen (z. B. nach einem Anruf), optional mit erster Nachricht/Notiz
@@ -408,6 +441,7 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, requireAuth }) {
     if (text) {
       dbRun('INSERT INTO ll_messages (contact_id,direction,body) VALUES (?,?,?)', [r.lastInsertRowid, 'in', text]);
       dbRun('UPDATE ll_contacts SET last_message_at=CURRENT_TIMESTAMP WHERE id=?', [r.lastInsertRowid]);
+      ll.autoFillContact(dbGet('SELECT * FROM ll_contacts WHERE id=?', [r.lastInsertRowid]));
     }
     saveDb();
     res.json({ success: true, contact: ll.contactSummary(dbGet('SELECT * FROM ll_contacts WHERE id=?', [r.lastInsertRowid])) });
@@ -582,7 +616,7 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, requireAuth }) {
     if (q.stage) rows = rows.filter(c => c.stage_id === Number(q.stage));
     const ads = Object.fromEntries(dbAll('SELECT * FROM ll_ads WHERE user_id=?', [uid]).map(a => [a.id, a]));
     return rows.map(c => ({ c, ad: ads[c.ad_id] || null, stage: stages.find(s => s.id === c.stage_id) || null,
-      profile: ll.parse(c.profile_json, {}), labels: ll.parse(c.labels_json, []) }));
+      profile: ll.profileOf(c), labels: ll.parse(c.labels_json, []) }));
   }
   const PROFILE_LABELS = { phone: 'Telefon', email: 'E-Mail', move_in: 'Einzug ab', persons: 'Personen', occupation: 'Beruf',
     income: 'Nettoeinkommen', cost_coverage: 'Kostenübernahme', guarantor: 'Bürgschaft', pets: 'Haustiere', smoker: 'Raucher', children: 'Kinder' };
@@ -603,7 +637,7 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, requireAuth }) {
       'Kanal', 'Nachrichten', 'Erste Nachricht', 'Letzte Nachricht'];
     const lines = exportRows(uid, req.query).map(({ c, ad, stage, profile, labels }) => {
       const m = dbGet("SELECT COUNT(*) AS n, MIN(sent_at) AS first, MAX(sent_at) AS last FROM ll_messages WHERE contact_id=?", [c.id]);
-      return [c.name, ad?.title, ad?.ad_ref, stage?.name, thumbText(c.thumb), labels.join(', '), ...Object.keys(PROFILE_LABELS).map(k => profile[k]),
+      return [c.name, ad?.title, ad?.ad_ref, stage?.name, thumbText(c.thumb), labels.join(', '), ...Object.keys(PROFILE_LABELS).map(k => k in Profile.NUM ? profile[k] : Profile.show(profile, k)),
         docsText(profile), c.notes, { kleinanzeigen: 'Kleinanzeigen', email: 'E-Mail', manual: 'von Hand' }[c.channel] || c.channel, m.n, m.first, m.last];
     });
     res.set('Content-Type', 'text/csv; charset=utf-8');
@@ -619,7 +653,7 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, requireAuth }) {
     const withMsgs = req.query.messages === '1';
     const rows = exportRows(uid, req.query);
     const body = rows.map(({ c, ad, stage, profile, labels }) => {
-      const facts = Object.entries(PROFILE_LABELS).filter(([k]) => profile[k]).map(([k, l]) => `<dt>${h(l)}</dt><dd>${h(profile[k])}</dd>`).join('');
+      const facts = Object.entries(PROFILE_LABELS).filter(([k]) => Profile.show(profile, k)).map(([k, l]) => `<dt>${h(l)}</dt><dd>${h(Profile.show(profile, k))}</dd>`).join('');
       const msgs = withMsgs ? dbAll('SELECT direction, body, sent_at FROM ll_messages WHERE contact_id=? ORDER BY sent_at, id', [c.id]) : [];
       return `<section>
         <h2>${h(c.name || 'Ohne Namen')}</h2>

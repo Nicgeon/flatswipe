@@ -383,8 +383,10 @@
           <p class="view-subtitle">Wer sich auf deine Anzeigen meldet – und wie weit ihr seid.</p>
         </div>
       </div>
-      <div id="ka-banner" class="ka-banner" hidden></div>
-      <div id="mail-banner" class="ka-banner" hidden></div>
+      <div class="ll-status">
+        <div id="ka-banner" class="ka-banner" hidden></div>
+        <div id="mail-banner" class="ka-banner" hidden></div>
+      </div>
       <div id="ll-inbox-body"></div>
     </div>
   </div>
@@ -841,44 +843,64 @@
   <div class="ll-contact-inner" role="dialog" aria-modal="true" aria-labelledby="ll-c-name">
     <header class="ll-c-head">
       <button class="sub-back" id="ll-c-back" type="button" aria-label="Zurück"><span class="i" data-icon="back"></span></button>
-      <div class="ll-c-title"><h2 id="ll-c-name"></h2><span id="ll-c-ad"></span></div>
+      <span class="ll-avatar lg" id="ll-c-avatar" aria-hidden="true"></span>
+      <div class="ll-c-title">
+        <h2 id="ll-c-name"></h2>
+        <div class="ll-c-sub"><span id="ll-c-ad"></span><span class="ll-pill" id="ll-c-chan"></span><span id="ll-c-since"></span></div>
+      </div>
       <div class="ll-c-actions">
-        <select id="ll-c-stage" aria-label="Stufe"></select>
+        <label class="ll-stage-pick"><span class="ll-stage-dot" id="ll-c-dot"></span>
+          <select id="ll-c-stage" aria-label="Stufe"></select></label>
         <button type="button" class="ll-thumb-btn up" data-thumb="1" aria-pressed="false" aria-label="Daumen hoch" title="Daumen hoch"><span class="i sm" data-icon="heart"></span></button>
         <button type="button" class="ll-thumb-btn down" data-thumb="-1" aria-pressed="false" aria-label="Daumen runter" title="Daumen runter"><span class="i sm" data-icon="x"></span></button>
-        <a class="icon-btn" id="ll-c-print" href="#" target="_blank" rel="noopener" aria-label="Drucken oder als PDF speichern" title="Drucken / PDF"><span class="i sm" data-icon="file"></span></a>
-        <button type="button" class="icon-btn" id="ll-c-delete" aria-label="Interessent löschen" title="Löschen"><span class="i sm" data-icon="trash"></span></button>
+        <div class="ll-more">
+          <button type="button" class="ll-thumb-btn" id="ll-c-more" aria-haspopup="menu" aria-expanded="false" aria-controls="ll-c-menu" aria-label="Weitere Aktionen" title="Weitere Aktionen"><span class="ll-dots" aria-hidden="true"><i></i><i></i><i></i></span></button>
+          <div class="ll-menu" id="ll-c-menu" role="menu" hidden>
+            <a role="menuitem" id="ll-c-print" href="#" target="_blank" rel="noopener"><span class="i sm" data-icon="file"></span>Drucken / als PDF</a>
+            <button type="button" role="menuitem" id="ll-c-delete" class="danger"><span class="i sm" data-icon="trash"></span>Interessent löschen</button>
+          </div>
+        </div>
       </div>
     </header>
-    <div class="ll-c-tabs" role="tablist">
-      <button type="button" role="tab" data-ll-tab="thread" aria-selected="true">Verlauf</button>
-      <button type="button" role="tab" data-ll-tab="profile" aria-selected="false">Profil</button>
-      <button type="button" role="tab" data-ll-tab="notes" aria-selected="false">Notizen</button>
-    </div>
     <div class="ll-c-body">
+      <div class="ll-c-tabs" role="tablist">
+        <button type="button" role="tab" data-ll-tab="thread" aria-selected="true" class="only-narrow">Verlauf</button>
+        <button type="button" role="tab" data-ll-tab="profile" aria-selected="false">Profil</button>
+        <button type="button" role="tab" data-ll-tab="notes" aria-selected="false">Notizen</button>
+        <button type="button" role="tab" data-ll-tab="ad" aria-selected="false">Anzeige</button>
+      </div>
       <section class="ll-c-pane ll-c-thread-col" data-pane="thread">
         <div id="ll-c-thread" class="ll-thread"></div>
         <div class="ll-reply">
-          <select id="ll-c-tpl" aria-label="Vorlage einfügen"><option value="">Vorlage einfügen …</option></select>
-          <textarea id="ll-c-reply" rows="3" maxlength="20000" placeholder="Antwort schreiben …" aria-label="Antwort"></textarea>
-          <div class="ll-reply-actions">
-            <span class="notify-sub" id="ll-c-reply-hint"></span>
-            <button type="button" class="btn-ghost compact" id="ll-c-copy">Kopieren</button>
-            <button type="button" class="btn-secondary compact" id="ll-c-sent">Als gesendet festhalten</button>
-            <button type="button" class="btn-primary btn-compact" id="ll-c-send" hidden>Senden</button>
+          <div class="ll-reply-top">
+            <select id="ll-c-tpl" aria-label="Vorlage einfügen"><option value="">Vorlage einfügen …</option></select>
+            <span class="ll-reply-hint" id="ll-c-reply-hint"></span>
+          </div>
+          <div class="ll-composer">
+            <textarea id="ll-c-reply" rows="3" maxlength="20000" placeholder="Antwort schreiben …" aria-label="Antwort"></textarea>
+            <div class="ll-reply-actions">
+              <button type="button" class="btn-ghost compact" id="ll-c-copy">Kopieren</button>
+              <button type="button" class="btn-secondary compact" id="ll-c-sent">Als gesendet festhalten</button>
+              <button type="button" class="btn-primary btn-compact" id="ll-c-send" hidden>Senden</button>
+            </div>
           </div>
         </div>
       </section>
       <section class="ll-c-pane ll-c-side" data-pane="profile">
+        <div id="ll-c-head-chips" class="ll-facts"></div>
+        <div id="ll-c-auto" class="ll-auto-note" hidden></div>
         <div id="ll-c-suggest" class="ll-suggest"></div>
         <div id="ll-c-profile" class="ll-profile"></div>
       </section>
       <section class="ll-c-pane ll-c-side" data-pane="notes">
-        <div class="section-label">Labels</div>
+        <div class="ll-group-title">Labels</div>
         <div id="ll-c-labels" class="ll-labels"></div>
         <input type="text" id="ll-c-label-add" maxlength="30" placeholder="Label hinzufügen und Enter" aria-label="Label hinzufügen">
-        <div class="section-label">Notizen</div>
-        <textarea id="ll-c-notes" rows="6" maxlength="5000" aria-label="Notizen"></textarea>
+        <div class="ll-group-title">Notizen</div>
+        <textarea id="ll-c-notes" rows="8" maxlength="5000" aria-label="Notizen"></textarea>
+      </section>
+      <section class="ll-c-pane ll-c-side" data-pane="ad">
+        <div id="ll-c-ad-info" class="ll-ad-info"></div>
       </section>
     </div>
   </div>

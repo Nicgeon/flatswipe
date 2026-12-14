@@ -26,16 +26,27 @@ const client = () => { let cookie = ''; return async (method, p, body) => {
   ok(r.success && r.contact.stage_id === o.stages[0].id && r.contact.unread === 0, 'contact by hand, stage "Neu"');
   const cid = r.contact.id;
   let d = await V('GET', `/api/ll/contacts/${cid}`);
-  const sug = Object.fromEntries(d.suggestions.map(s => [s.field, s.value]));
-  ok(sug.move_in === '1.12.' && sug.cost_coverage === 'Jobcenter' && sug.phone === '0151 23456789' && sug.smoker === 'Nein' && sug.pets === 'Katze',
-     'suggestions from the message: ' + JSON.stringify(sug));
-  ok(d.suggestions.every(s => s.snippet && s.label), 'each suggestion shows where it comes from');
+  // Eindeutige Angaben aus der Nachricht sind schon im Profil (leere Felder), mit Quelle "aus Nachricht"
+  let pf = d.contact.profile;
+  ok(pf.move_in === '1.12.' && pf.phone === '0151 23456789' && pf.smoker === 'no' && pf.pets === 'yes' && pf.pets_note === 'Katze'
+     && pf.cost_coverage === 'yes' && pf.cost_coverage_note === 'Jobcenter', 'profile filled from the message: ' + JSON.stringify(pf));
+  ok(['move_in', 'phone', 'smoker', 'pets', 'cost_coverage'].every(k => pf._auto[k]) && !('_manual' in pf), 'filled fields carry their source; internal marker hidden');
+  ok(pf.persons === null && pf.guarantor === '' && d.suggestions.length === 0, 'nothing invented: unknown fields stay open, no leftover suggestions');
 
-  r = await V('PATCH', `/api/ll/contacts/${cid}`, { profile: { phone: '0151 23456789', docs: { schufa: true, hacker: true } }, thumb: 1, labels: ['WG-tauglich', ' ', 'WG-tauglich'] });
-  ok(r.contact.profile.phone === '0151 23456789' && r.contact.profile.docs.schufa === true && !('hacker' in r.contact.profile.docs), 'profile merged, unknown doc keys dropped');
+  // von Hand ändern: Quelle entfällt; die Übernahme überschreibt es nie wieder
+  r = await V('PATCH', `/api/ll/contacts/${cid}`, { profile: { phone: '0170 1111111', smoker: '', docs: { schufa: true, hacker: true } }, thumb: 1, labels: ['WG-tauglich', ' ', 'WG-tauglich'] });
+  ok(r.contact.profile.phone === '0170 1111111' && !r.contact.profile._auto.phone && r.contact.profile.docs.schufa === true && !('hacker' in r.contact.profile.docs), 'profile merged, unknown doc keys dropped');
   ok(r.contact.thumb === 1 && JSON.stringify(r.contact.labels) === '["WG-tauglich"]', 'thumb + labels (cleaned)');
   d = await V('GET', `/api/ll/contacts/${cid}`);
-  ok(!d.suggestions.some(s => s.field === 'phone'), 'accepted suggestion is not offered again');
+  ok(d.contact.profile.phone === '0170 1111111' && d.contact.profile.smoker === '', 'manual value and manual "offen" are not overwritten when the contact is opened again');
+  ok(d.suggestions.some(s => s.field === 'phone' && s.value === '0151 23456789') && !d.suggestions.some(s => s.field === 'smoker'),
+     'what differs from a manual entry stays a suggestion; a field cleared on purpose is not suggested again: ' + JSON.stringify(d.suggestions.map(s => s.field)));
+  ok(d.suggestions.every(s => s.snippet && s.label && s.display), 'each suggestion shows where it comes from');
+  r = await V('PATCH', `/api/ll/contacts/${cid}`, { profile: { confirm: ['move_in'] } });
+  ok(!r.contact.profile._auto.move_in && r.contact.profile._auto.pets, '"confirm" drops the badge of that field only');
+  r = await V('PATCH', `/api/ll/contacts/${cid}`, { profile: { confirm: true } });
+  ok(Object.keys(r.contact.profile._auto).length === 0, '"confirm: true" drops all badges');
+  ok((await V('PATCH', `/api/ll/contacts/${cid}`, { profile: 'x' }))._status === 400, 'invalid profile → 400');
   ok((await V('PATCH', `/api/ll/contacts/${cid}`, { thumb: 5 }))._status === 400, 'invalid thumb → 400');
   const zusage = o.stages.find(s => s.name === 'Zusage');
   ok((await V('PATCH', `/api/ll/contacts/${cid}`, { stage_id: zusage.id })).contact.stage_id === zusage.id, 'move to "Zusage"');

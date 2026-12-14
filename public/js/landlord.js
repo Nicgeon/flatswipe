@@ -5,15 +5,15 @@
 (function () {
   'use strict';
 
-  const PROFILE_SECTIONS = [
-    ['Basis', [['phone', 'Telefon'], ['email', 'E-Mail'], ['move_in', 'Einzug ab'], ['persons', 'Personen']]],
-    ['Beruf & Einkommen', [['occupation', 'Tätigkeit / Beruf'], ['income', 'Nettoeinkommen'], ['cost_coverage', 'Kostenübernahme (z. B. Jobcenter)'], ['guarantor', 'Bürgschaft']]],
-    ['Haushalt', [['pets', 'Haustiere'], ['smoker', 'Raucher'], ['children', 'Kinder']]],
-  ];
+  // Dreistufige Felder (offen / Ja / Nein); optional mit Einzelheit zu einem Ja
+  const TRI = [['smoker', 'Raucher', ''], ['pets', 'Haustiere', 'Welche? z. B. Katze'],
+               ['cost_coverage', 'Amt zahlt die Miete', 'Welches Amt? z. B. Jobcenter'], ['guarantor', 'Bürgschaft', '']];
+  const CHANNELS = { kleinanzeigen: 'Kleinanzeigen', email: 'E-Mail', manual: 'Von Hand' };
+  const initial = n => (String(n || '').trim().match(/\p{L}/u) || ['?'])[0].toUpperCase();
   const DOCS = [['schufa', 'SCHUFA-Auskunft'], ['income_proof', 'Einkommensnachweise'], ['rent_free', 'Mietschuldenfreiheit'],
                 ['id', 'Ausweis'], ['self_disclosure', 'Selbstauskunft']];
 
-  const ll = { stages: [], ads: [], contacts: [], filter: { q: '', ad: '', label: '', thumb: '' }, stageTab: null };
+  const ll = { stages: [], ads: [], contacts: [], filter: { q: '', ad: '', label: '', thumb: '' }, stageTab: null, filterOpen: false };
 
   const ago = d => {
     if (!d) return '';
@@ -47,25 +47,38 @@
     const ad = adById(c.ad_id);
     const thumb = c.thumb === 1 ? `<span class="ll-thumb up" title="Daumen hoch">${icon('heart', 'sm')}</span>`
                 : c.thumb === -1 ? `<span class="ll-thumb down" title="Daumen runter">${icon('x', 'sm')}</span>` : '';
+    const facts = (c.facts || []).slice(0, 3).join(' · ');
     return `<button type="button" class="ll-card${c.unread ? ' unread' : ''}" data-contact="${c.id}" draggable="${isDesktop()}">
-      <span class="ll-card-top"><b>${esc(c.name || 'Ohne Namen')}</b>${thumb}${c.unread ? `<span class="ll-dot" aria-label="${c.unread} ungelesen"></span>` : ''}<span class="ll-ago">${esc(ago(c.last_message_at || c.created_at))}</span></span>
-      ${ad ? `<span class="ll-card-ad">${esc(ad.title || 'Anzeige ' + (ad.ad_ref || ''))}</span>` : ''}
-      ${c.last ? `<span class="ll-card-last">${c.last.direction === 'out' ? '<i>Du:</i> ' : ''}${esc(c.last.text)}</span>` : ''}
-      ${c.labels.length ? `<span class="ll-labels">${c.labels.map(l => `<span class="ll-label">${esc(l)}</span>`).join('')}</span>` : ''}
+      <span class="ll-avatar" aria-hidden="true">${esc(initial(c.name))}</span>
+      <span class="ll-card-main">
+        <span class="ll-card-top"><b>${esc(c.name || 'Ohne Namen')}</b>${c.unread ? `<span class="ll-dot" aria-label="${c.unread} ungelesen"></span>` : ''}<span class="ll-ago">${esc(ago(c.last_message_at || c.created_at))}</span></span>
+        ${ad ? `<span class="ll-card-ad">${esc(ad.title || 'Anzeige ' + (ad.ad_ref || ''))}</span>` : ''}
+        ${c.last ? `<span class="ll-card-last">${c.last.direction === 'out' ? '<i>Du:</i> ' : ''}${esc(c.last.text)}</span>` : ''}
+        ${facts ? `<span class="ll-card-facts">${esc(facts)}</span>` : ''}
+        <span class="ll-card-foot"><span class="ll-pill">${esc(CHANNELS[c.channel] || c.channel)}</span>${thumb}${c.labels.map(l => `<span class="ll-label">${esc(l)}</span>`).join('')}</span>
+      </span>
     </button>`;
   }
 
   function renderInbox() {
     const body = $id('ll-inbox-body');
+    const scrolled = body.querySelector('.ll-board')?.scrollLeft || 0;   // Spalten bleiben beim Neuzeichnen an derselben Stelle
     const allLabels = [...new Set(ll.contacts.flatMap(c => c.labels))].sort();
     const f = ll.filter;
     const list = visibleContacts();
     const count = sid => list.filter(c => c.stage_id === sid).length;
+    const nFilter = [f.label, f.thumb].filter(Boolean).length;
     const toolbar = `<div class="ll-toolbar">
-      <input type="search" id="ll-q" placeholder="Suchen (Name, Nachricht, Anzeige)" value="${esc(f.q)}" aria-label="Interessenten durchsuchen" maxlength="60">
+      <label class="ll-search">${icon('agent', 'sm')}<input type="search" id="ll-q" placeholder="Suchen (Name, Nachricht, Anzeige)" value="${esc(f.q)}" aria-label="Interessenten durchsuchen" maxlength="60"></label>
       <select id="ll-f-ad" aria-label="Anzeige"><option value="">Alle Anzeigen</option>${ll.ads.map(a => `<option value="${a.id}"${String(a.id) === f.ad ? ' selected' : ''}>${esc(a.title || a.ad_ref)}</option>`).join('')}</select>
-      <select id="ll-f-label" aria-label="Label"><option value="">Alle Labels</option>${allLabels.map(l => `<option${l === f.label ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
-      <select id="ll-f-thumb" aria-label="Bewertung"><option value="">Alle</option><option value="1"${f.thumb === '1' ? ' selected' : ''}>Daumen hoch</option><option value="-1"${f.thumb === '-1' ? ' selected' : ''}>Daumen runter</option></select>
+      <span class="ll-filter-wrap">
+        <button type="button" class="btn-ghost compact" id="ll-filter-btn" aria-expanded="${ll.filterOpen}" aria-controls="ll-filter-pop">${icon('sliders', 'sm')}Filter${nFilter ? `<span class="ll-count">${nFilter}</span>` : ''}</button>
+        <div class="ll-pop" id="ll-filter-pop"${ll.filterOpen ? '' : ' hidden'}>
+          <label>Label<select id="ll-f-label" aria-label="Label"><option value="">Alle Labels</option>${allLabels.map(l => `<option${l === f.label ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+          <label>Bewertung<select id="ll-f-thumb" aria-label="Bewertung"><option value="">Alle</option><option value="1"${f.thumb === '1' ? ' selected' : ''}>Daumen hoch</option><option value="-1"${f.thumb === '-1' ? ' selected' : ''}>Daumen runter</option></select></label>
+          ${nFilter ? '<button type="button" class="btn-ghost compact" id="ll-filter-reset">Zurücksetzen</button>' : ''}
+        </div>
+      </span>
       <span class="ll-toolbar-gap"></span>
       <button type="button" class="btn-ghost compact" id="ll-stages-btn">${icon('sliders', 'sm')}Stufen</button>
       <button type="button" class="btn-ghost compact" id="ll-export-btn">${icon('file', 'sm')}Export</button>
@@ -77,7 +90,7 @@
         <p class="empty-sub">Sobald dein Kleinanzeigen-Konto verbunden ist, landen Anfragen automatisch hier. Bis dahin kannst du Interessenten von Hand anlegen.</p></div>`;
     } else if (isDesktop()) {
       body.innerHTML = toolbar + `<div class="ll-board">${ll.stages.map(s => `
-        <section class="ll-col" data-stage="${s.id}" aria-label="${esc(s.name)}">
+        <section class="ll-col ${s.kind}" data-stage="${s.id}" aria-label="${esc(s.name)}">
           <h3 class="ll-col-head ${s.kind}">${esc(s.name)} <span>${count(s.id)}</span></h3>
           <div class="ll-col-body">${list.filter(c => c.stage_id === s.id).map(card).join('') || '<p class="ll-col-empty">–</p>'}</div>
         </section>`).join('')}</div>`;
@@ -87,6 +100,7 @@
         <div class="ll-list">${list.filter(c => c.stage_id === ll.stageTab).map(card).join('') || '<p class="ll-col-empty">Niemand in dieser Stufe.</p>'}</div>`;
     }
     hydrateIcons(body);
+    const board = body.querySelector('.ll-board'); if (board && scrolled) board.scrollLeft = scrolled;
   }
 
   // Ereignisse der Übersicht (einmal am Container)
@@ -98,6 +112,9 @@
       if (map[e.target.id]) { ll.filter[map[e.target.id]] = e.target.value; renderInbox(); }
     });
     body.addEventListener('click', e => {
+      if (e.target.closest('#ll-filter-btn')) { ll.filterOpen = !ll.filterOpen; renderInbox(); return; }
+      if (e.target.closest('#ll-filter-reset')) { ll.filter.label = ''; ll.filter.thumb = ''; renderInbox(); return; }
+      if (ll.filterOpen && !e.target.closest('.ll-filter-wrap')) { ll.filterOpen = false; renderInbox(); }
       const tab = e.target.closest('[data-stage-tab]');
       if (tab) { ll.stageTab = Number(tab.dataset.stageTab); renderInbox(); return; }
       const c = e.target.closest('[data-contact]');
@@ -138,17 +155,44 @@
     detail.id = id; detail.data = d;
     const c = ll.contacts.find(x => x.id === id); if (c) c.unread = 0;
     renderContact();
+    setTab(isDesktop() ? 'profile' : 'thread');
     $id('ll-contact').style.display = 'flex';
     renderInbox();
   }
-  function closeContact() { $id('ll-contact').style.display = 'none'; detail.id = null; detail.data = null; detail.templateId = null; $id('ll-c-reply').value = ''; }
+  function closeContact() {
+    flushSaves();
+    closeMenu();
+    $id('ll-contact').style.display = 'none'; detail.id = null; detail.data = null; detail.templateId = null; $id('ll-c-reply').value = '';
+  }
+  function setTab(name) {
+    const el = $id('ll-contact');
+    el.dataset.tab = name;
+    el.querySelectorAll('[data-ll-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.llTab === name)));
+  }
+  function closeMenu() { const m = $id('ll-c-menu'); if (!m.hidden) { m.hidden = true; $id('ll-c-more').setAttribute('aria-expanded', 'false'); } }
+  // Eingaben ins Profil: kurz nach dem Tippen speichern, je Feld; beim Verlassen des Felds und beim Schließen sofort
+  const pendingSaves = new Map();
+  function queueSave(k, getValue) {
+    clearTimeout((pendingSaves.get(k) || {}).t);
+    pendingSaves.set(k, { getValue, t: setTimeout(() => runSave(k), 500) });
+  }
+  function runSave(k) {
+    const job = pendingSaves.get(k); if (!job) return;
+    clearTimeout(job.t); pendingSaves.delete(k);
+    if (detail.id) saveField({ [k]: job.getValue() });
+  }
+  function flushSaves() { for (const k of [...pendingSaves.keys()]) runSave(k); }
 
   function renderContact() {
-    const { contact: c, ad, messages, suggestions } = detail.data;
-    const p = c.profile || {}, docs = p.docs || {};
+    const { contact: c, ad, messages } = detail.data;
     $id('ll-c-name').textContent = c.name || 'Ohne Namen';
+    $id('ll-c-avatar').textContent = initial(c.name);
     $id('ll-c-ad').textContent = ad ? (ad.title || `Anzeige ${ad.ad_ref || ''}`) : 'Keiner Anzeige zugeordnet';
+    $id('ll-c-chan').textContent = CHANNELS[c.channel] || c.channel;
+    $id('ll-c-since').textContent = c.created_at ? `Anfrage ${ago(c.created_at)}` : '';
     $id('ll-c-stage').innerHTML = ll.stages.map(s => `<option value="${s.id}"${s.id === c.stage_id ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
+    const st = stageById(c.stage_id);
+    $id('ll-c-dot').dataset.kind = st ? st.kind : 'open';
     document.querySelectorAll('#ll-contact [data-thumb]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.thumb) === c.thumb)));
     const STATUS = { manual: ' · selbst verschickt', queued: ' · <span class="ll-queued">wartet auf Versand</span>',
                      sending: ' · <span class="ll-queued">wird gesendet …</span>', sent: ' · gesendet', failed: ' · <span class="ll-failed">nicht gesendet</span>' };
@@ -175,19 +219,107 @@
         : 'Dieses Portal gibt keine Antwortadresse weiter – bitte im Portal antworten und hier festhalten.')
       : 'Kopieren und selbst abschicken, dann festhalten.';
     $id('ll-c-thread').scrollTop = 1e9;
-    $id('ll-c-suggest').innerHTML = suggestions.length ? `<div class="section-label">Erkannt in den Nachrichten</div>` + suggestions.map((s, i) => `
-      <div class="ll-sug"><div><b>${esc(s.label)}:</b> ${esc(s.value)}<small>„${esc(s.snippet)}“</small></div>
-      <button type="button" class="btn-ghost compact" data-sug="${i}">Übernehmen</button></div>`).join('') : '';
-    $id('ll-c-profile').innerHTML = PROFILE_SECTIONS.map(([title, fields]) => `
-      <div class="section-label">${esc(title)}</div>
-      ${fields.map(([k, label]) => `<div class="field-group"><label for="llp-${k}">${esc(label)}</label><input type="text" id="llp-${k}" data-pf="${k}" maxlength="200" value="${esc(p[k] || '')}"></div>`).join('')}
-    `).join('') + `<div class="section-label">Unterlagen</div><div class="ll-docs">${DOCS.map(([k, label]) =>
-      `<label class="ll-doc"><input type="checkbox" data-doc="${k}"${docs[k] ? ' checked' : ''}> ${esc(label)}</label>`).join('')}</div>`;
+    renderSuggest();
+    renderProfile();
     $id('ll-c-labels').innerHTML = c.labels.map(l => `<span class="ll-label">${esc(l)}<button type="button" data-unlabel="${esc(l)}" aria-label="Label ${esc(l)} entfernen">×</button></span>`).join('');
     $id('ll-c-notes').value = c.notes || '';
     $id('ll-c-print').href = `/api/ll/print?ids=${c.id}&messages=1`;
     $id('ll-c-tpl').innerHTML = `<option value="">Vorlage einfügen …</option>` + tpl.list.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
+    renderAdInfo();
     hydrateIcons($id('ll-contact'));
+  }
+
+  // Anzeige zum Interessenten (nur lesen; bearbeitet wird unter "Anzeigen")
+  function renderAdInfo() {
+    const ad = detail.data.ad;
+    const STATUS = { active: 'Aktiv', reserved: 'Reserviert', closed: 'Abgeschlossen' };
+    const slots = String(ad?.viewing_slots || '').split('\n').map(l => l.trim()).filter(Boolean);
+    $id('ll-c-ad-info').innerHTML = !ad ? '<p class="notify-sub">Dieser Interessent ist keiner Anzeige zugeordnet.</p>' : `
+      <div class="ll-group-title">Anzeige</div>
+      <h3 class="ll-ad-info-title">${esc(ad.title || 'Anzeige')}</h3>
+      <dl class="ll-dl">
+        ${ad.ad_ref ? `<dt>Nummer</dt><dd>${esc(ad.ad_ref)}</dd>` : ''}
+        <dt>Status</dt><dd>${esc(STATUS[ad.status] || ad.status)}</dd>
+        ${ad.folder ? `<dt>Ordner</dt><dd>${esc(ad.folder)}</dd>` : ''}
+        <dt>Besichtigung</dt><dd>${slots.length ? slots.map(esc).join('<br>') : 'Keine Termine eingetragen'}</dd>
+      </dl>
+      ${ad.ad_ref && ad.platform === 'kleinanzeigen' ? `<a class="btn-secondary compact" href="https://www.kleinanzeigen.de/s-anzeige/${encodeURIComponent(ad.ad_ref)}" target="_blank" rel="noopener">${icon('external', 'sm')}Bei Kleinanzeigen öffnen</a>` : ''}`;
+  }
+
+  // Abweichendes aus den Nachrichten: nur Vorschläge, nichts davon steht schon im Profil
+  function renderSuggest() {
+    const sugg = detail.data.suggestions || [];
+    $id('ll-c-suggest').innerHTML = sugg.length ? `<div class="ll-group-title">Weitere Angaben in den Nachrichten</div>` + sugg.map((s, i) => `
+      <div class="ll-sug"><div><b>${esc(s.label)}:</b> ${esc(s.display)}<small>„${esc(s.snippet)}“</small></div>
+      <button type="button" class="btn-ghost compact" data-sug="${i}">Übernehmen</button></div>`).join('') : '';
+  }
+
+  // Bewerberprofil: Angaben je nach Art als Feld, Zahl, Zähler oder offen/Ja/Nein
+  const profileOf = () => detail.data.contact.profile || {};
+  const autoBadge = k => { const p = profileOf(); return p._auto && p._auto[k]
+    ? `<button type="button" class="ll-auto" data-undo="${k}" title="„${esc(p._auto[k])}“ – klicken, um die Angabe zurückzunehmen" aria-label="Aus Nachricht übernommen – zurücknehmen">aus Nachricht<span aria-hidden="true"> ×</span></button>` : ''; };
+  function textField(k, label, { type = 'text', ph = '', unit = '' } = {}) {
+    const v = profileOf()[k];
+    return `<div class="ll-field"><div class="ll-f-top"><label for="llp-${k}">${esc(label)}</label>${autoBadge(k)}</div>
+      <div class="ll-input${unit ? ' has-unit' : ''}"><input type="${type}" id="llp-${k}" data-pf="${k}" ${type === 'number' ? 'inputmode="numeric" min="0"' : 'maxlength="100"'} placeholder="${esc(ph)}" value="${esc(v == null ? '' : v)}">${unit ? `<span>${unit}</span>` : ''}</div></div>`;
+  }
+  function stepField(k, label, min) {
+    const v = profileOf()[k];
+    return `<div class="ll-field"><div class="ll-f-top"><label for="llp-${k}">${esc(label)}</label>${autoBadge(k)}</div>
+      <div class="ll-step"><button type="button" data-step="${k}" data-d="-1" aria-label="${esc(label)} weniger">−</button>
+        <input type="number" id="llp-${k}" data-pf="${k}" data-min="${min}" inputmode="numeric" min="${min}" max="20" placeholder="–" value="${esc(v == null ? '' : v)}">
+        <button type="button" data-step="${k}" data-d="1" aria-label="${esc(label)} mehr">+</button></div></div>`;
+  }
+  function triField([k, label, notePh]) {
+    const p = profileOf(), v = p[k] || '';
+    const seg = [['', 'Offen'], ['yes', 'Ja'], ['no', 'Nein']].map(([val, t]) =>
+      `<button type="button" role="radio" aria-checked="${v === val}" data-tri="${k}" data-v="${val}">${t}</button>`).join('');
+    return `<div class="ll-field"><div class="ll-f-top"><span id="llp-l-${k}">${esc(label)}</span>${autoBadge(k)}</div>
+      <div class="ll-seg" role="radiogroup" aria-labelledby="llp-l-${k}" id="llp-${k}">${seg}</div>
+      ${notePh && v === 'yes' ? `<div class="ll-input"><input type="text" id="llp-${k}_note" data-pf="${k}_note" maxlength="100" placeholder="${esc(notePh)}" aria-label="${esc(label)}: Einzelheit" value="${esc(p[k + '_note'] || '')}"></div>` : ''}</div>`;
+  }
+  function renderProfile() {
+    const p = profileOf(), docs = p.docs || {};
+    const nDocs = DOCS.filter(([k]) => docs[k]).length;
+    const group = (title, inner, extra = '') => `<section class="ll-group"><div class="ll-group-head"><h3 class="ll-group-title">${title}</h3>${extra}</div>${inner}</section>`;
+    $id('ll-c-profile').innerHTML =
+      group('Kontakt', textField('phone', 'Telefon', { type: 'tel', ph: '–' }) + textField('email', 'E-Mail', { type: 'email', ph: '–' })) +
+      group('Haushalt', `<div class="ll-two">${stepField('persons', 'Personen', 1)}${stepField('children', 'Kinder', 0)}</div>` + triField(TRI[0]) + triField(TRI[1])) +
+      group('Beruf &amp; Einkommen', textField('occupation', 'Tätigkeit', { ph: 'z. B. Pflegerin' }) + textField('income', 'Nettoeinkommen pro Monat', { type: 'number', ph: '0', unit: '€' }) + triField(TRI[2]) + triField(TRI[3])) +
+      group('Einzug', textField('move_in', 'Gewünscht ab', { ph: 'z. B. 1. Februar oder ab sofort' })) +
+      group('Unterlagen', `<div class="ll-prog" role="progressbar" aria-valuemin="0" aria-valuemax="${DOCS.length}" aria-valuenow="${nDocs}" aria-label="Unterlagen vorhanden"><span style="width:${Math.round(100 * nDocs / DOCS.length)}%"></span></div>
+        <div class="ll-docs">${DOCS.map(([k, label]) => `<label class="ll-doc${docs[k] ? ' on' : ''}"><input type="checkbox" data-doc="${k}"${docs[k] ? ' checked' : ''}> ${esc(label)}</label>`).join('')}</div>`,
+        `<span class="ll-group-meta" id="ll-docs-count">${nDocs} von ${DOCS.length}</span>`);
+    renderProfileHead();
+  }
+  // Kurzüberblick und Hinweis auf übernommene Angaben (ohne die Felder neu zu zeichnen, damit beim Tippen nichts springt)
+  function renderProfileHead() {
+    const p = profileOf();
+    const chips = [];
+    if (p.persons != null) chips.push(`${p.persons} ${p.persons === 1 ? 'Person' : 'Personen'}`);
+    if (p.children) chips.push(`${p.children} ${p.children === 1 ? 'Kind' : 'Kinder'}`);
+    if (p.occupation) chips.push(p.occupation);
+    if (p.income != null) chips.push(`${Number(p.income).toLocaleString('de-DE')} € netto`);
+    if (p.move_in) chips.push(/^(ab|zum)\s/i.test(p.move_in) ? p.move_in : `ab ${p.move_in}`);
+    if (p.smoker === 'yes') chips.push('Raucher'); if (p.smoker === 'no') chips.push('Nichtraucher');
+    if (p.pets === 'yes') chips.push(p.pets_note ? `Haustiere: ${p.pets_note}` : 'Haustiere'); if (p.pets === 'no') chips.push('Keine Haustiere');
+    if (p.cost_coverage === 'yes') chips.push(p.cost_coverage_note ? `Amt: ${p.cost_coverage_note}` : 'Amt zahlt');
+    if (p.guarantor === 'yes') chips.push('Bürgschaft');
+    $id('ll-c-head-chips').innerHTML = chips.map(t => `<span class="ll-fact">${esc(t)}</span>`).join('');
+    const n = Object.keys(p._auto || {}).length;
+    const el = $id('ll-c-auto');
+    el.hidden = !n;
+    el.innerHTML = n ? `${icon('sparkle', 'sm')}<span><b>${n} Angabe${n === 1 ? '' : 'n'}</b> aus den Nachrichten übernommen</span>
+      <button type="button" class="ll-link" data-confirm-auto>Passt so</button>` : '';
+    if (n) hydrateIcons(el);
+  }
+  // Eine Profilangabe speichern; Quelle "aus Nachricht" entfällt, Vorschläge und Kopfzeile ziehen nach
+  async function saveField(patch, { redraw = false } = {}) {
+    const r = await patchContact({ profile: patch }, { quiet: true });
+    if (!r) return null;
+    if (r.suggestions) { detail.data.suggestions = r.suggestions; renderSuggest(); }
+    if (redraw) renderProfile(); else renderProfileHead();
+    return r;
   }
 
   async function patchContact(body, { quiet = false } = {}) {
@@ -205,6 +337,10 @@
     $id('ll-c-back').addEventListener('click', () => nav.back());
     $id('ll-c-stage').addEventListener('change', e => patchContact({ stage_id: Number(e.target.value) }));
     el.addEventListener('click', async e => {
+      if (e.target.closest('#ll-c-more')) {
+        const m = $id('ll-c-menu'); m.hidden = !m.hidden; $id('ll-c-more').setAttribute('aria-expanded', String(!m.hidden)); return;
+      }
+      if (!e.target.closest('#ll-c-menu') || e.target.closest('#ll-c-print')) closeMenu();
       const t = e.target.closest('[data-thumb]');
       if (t) {
         const v = Number(t.dataset.thumb), cur = detail.data.contact.thumb;
@@ -214,9 +350,24 @@
       const s = e.target.closest('[data-sug]');
       if (s) {
         const sug = detail.data.suggestions[Number(s.dataset.sug)];
-        await patchContact({ profile: { [sug.field]: sug.value } }, { quiet: true });
-        detail.data.suggestions.splice(Number(s.dataset.sug), 1);
-        return renderContact();
+        const patch = { [sug.field]: sug.value };
+        if (sug.note && ['pets', 'cost_coverage'].includes(sug.field)) patch[sug.field + '_note'] = sug.note;
+        await saveField(patch, { redraw: true });
+        return;
+      }
+      const tri = e.target.closest('[data-tri]');
+      if (tri) return void await saveField({ [tri.dataset.tri]: tri.dataset.v }, { redraw: true });
+      const un = e.target.closest('[data-undo]');
+      if (un) return void await saveField({ [un.dataset.undo]: '' }, { redraw: true });
+      if (e.target.closest('[data-confirm-auto]')) return void await saveField({ confirm: true }, { redraw: true });
+      const stp = e.target.closest('[data-step]');
+      if (stp) {
+        const k = stp.dataset.step, inp = $id('llp-' + k), min = Number(inp.dataset.min), d = Number(stp.dataset.d);
+        const cur = inp.value === '' ? null : Number(inp.value);
+        const v = Math.min(20, Math.max(min, cur == null ? (d > 0 ? Math.max(min, 1) : min) : cur + d));
+        inp.value = v;
+        el.querySelector(`[data-undo="${k}"]`)?.remove();
+        return void await saveField({ [k]: v });
       }
       const rt = e.target.closest('[data-msg-retry]'), dr = e.target.closest('[data-msg-drop]');
       if (rt || dr) {
@@ -228,22 +379,27 @@
       const u = e.target.closest('[data-unlabel]');
       if (u) { await patchContact({ labels: detail.data.contact.labels.filter(l => l !== u.dataset.unlabel) }); return renderContact(); }
       const tab = e.target.closest('[data-ll-tab]');
-      if (tab) {
-        el.dataset.tab = tab.dataset.llTab;
-        el.querySelectorAll('[data-ll-tab]').forEach(b => b.setAttribute('aria-selected', String(b === tab)));
-      }
+      if (tab) setTab(tab.dataset.llTab);
     });
-    // Profil: speichert kurz nach dem Tippen
+    // Profil: speichert kurz nach dem Tippen; eigene Eingabe heißt nicht mehr "aus Nachricht"
     el.addEventListener('input', e => {
       const k = e.target.dataset.pf;
       if (!k) return;
-      clearTimeout(detail.saveT);
-      detail.saveT = setTimeout(() => patchContact({ profile: { [k]: e.target.value } }, { quiet: true }), 500);
+      el.querySelector(`[data-undo="${k}"]`)?.remove();
+      queueSave(k, () => e.target.value);
     });
+    el.addEventListener('focusout', e => { const k = e.target.dataset && e.target.dataset.pf; if (k) runSave(k); });
     el.addEventListener('change', e => {
       const k = e.target.dataset.doc;
-      if (k) patchContact({ profile: { docs: { [k]: e.target.checked } } }, { quiet: true });
+      if (!k) return;
+      patchContact({ profile: { docs: { [k]: e.target.checked } } }, { quiet: true });
+      e.target.closest('.ll-doc').classList.toggle('on', e.target.checked);
+      const boxes = [...el.querySelectorAll('[data-doc]')], n = boxes.filter(b => b.checked).length;
+      el.querySelector('.ll-prog span').style.width = Math.round(100 * n / boxes.length) + '%';
+      el.querySelector('.ll-prog').setAttribute('aria-valuenow', String(n));
+      $id('ll-docs-count').textContent = `${n} von ${boxes.length}`;
     });
+    el.addEventListener('keydown', e => { if (e.key === 'Escape' && !$id('ll-c-menu').hidden) { e.stopPropagation(); closeMenu(); $id('ll-c-more').focus(); } });
     $id('ll-c-notes').addEventListener('change', e => patchContact({ notes: e.target.value }, { quiet: true }));
     $id('ll-c-label-add').addEventListener('keydown', async e => {
       if (e.key !== 'Enter') return;
@@ -293,6 +449,7 @@
       loadInbox();
     });
     $id('ll-c-delete').addEventListener('click', async () => {
+      closeMenu();
       const name = detail.data.contact.name || 'diesen Interessenten';
       if (!confirm(`${name} mit allen Nachrichten, Profil und Notizen endgültig löschen?`)) return;
       const r = await api(`/api/ll/contacts/${detail.id}`, { method: 'DELETE' });
@@ -604,7 +761,7 @@
            ${c.last_sync ? ` · abgeglichen ${esc(ago(c.last_sync))}` : c.can_sync ? ' · gekoppelt, erster Abgleich folgt' : ' · gekoppelt – Erweiterung bitte aktualisieren, diese Version holt noch nichts ab'}${c.last_error ? ` – ${esc(c.last_error)}` : ''}</span>
          <span class="ka-banner-actions"><button type="button" class="btn-ghost compact" data-ka="diag">Diagnose</button>
          <button type="button" class="btn-ghost compact" data-ka="setup">Geräte</button></span>`
-      : `<span>${icon('link', 'sm')}Kleinanzeigen-Chat verbinden – mit der Flatswipe-Erweiterung in deinem Browser</span>
+      : `<span>${icon('link', 'sm')}<span>Kleinanzeigen-Chat verbinden<span class="ll-wide"> – mit der Flatswipe-Erweiterung in deinem Browser</span></span></span>
          <span class="ka-banner-actions"><button type="button" class="btn-primary btn-compact" data-ka="setup">Einrichten</button></span>`;
     hydrateIcons(el);
     if ($id('ka-sheet').style.display === 'flex') renderKaDevices();
@@ -686,7 +843,7 @@
            : a.last_sync ? ` · abgerufen ${esc(ago(a.last_sync))}` : ' · erster Abruf läuft'}${a.last_error ? ` – ${esc(a.last_error)}` : ''}</span>
          <span class="ka-banner-actions">${a.enabled ? '<button type="button" class="btn-ghost compact" data-mail="sync">Abrufen</button>' : ''}
          <button type="button" class="btn-ghost compact" data-mail="setup">Einstellungen</button></span>`
-      : `<span>${icon('mail', 'sm')}E-Mail-Postfach verbinden – Anfragen von Kleinanzeigen, ImmoScout24, Immowelt und WG-Gesucht</span>
+      : `<span>${icon('mail', 'sm')}<span>E-Mail-Postfach verbinden<span class="ll-wide"> – Anfragen von Kleinanzeigen, ImmoScout24, Immowelt und WG-Gesucht</span></span></span>
          <span class="ka-banner-actions"><button type="button" class="btn-primary btn-compact" data-mail="setup">Einrichten</button></span>`;
     hydrateIcons(el);
   }

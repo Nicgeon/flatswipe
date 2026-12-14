@@ -41,7 +41,7 @@ const { watchCsp, cspViolations } = require('../helpers/csp');
     // print a single contact (opens a new tab with the print view)
     if (L === 'm') { await page.click('[data-stage-tab]:has-text("Zusage")'); await page.waitForTimeout(200); }
     await page.locator('.ll-card', { hasText: 'Kim' }).click(); await page.waitForTimeout(500);
-    const [tab] = await Promise.all([ctx.waitForEvent('page'), page.click('#ll-c-print')]);
+    const [tab] = await Promise.all([ctx.waitForEvent('page'), (async () => { await page.click('#ll-c-more'); await page.click('#ll-c-print'); })()]);
     await tab.waitForLoadState();
     ok(/<h2>Kim<\/h2>/.test(await tab.content()) && /ist die Wohnung noch frei/.test(await tab.content()) && await tab.isVisible('#print'), `${L}: print view of Kim with messages`);
     await tab.close();
