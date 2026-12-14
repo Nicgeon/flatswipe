@@ -114,8 +114,8 @@ async function run({ manual }) {
       } catch (e) {
         failed++;
         await api('POST', `/api/ext/outbox/${it.id}`, { ok: false, error: e.message }).catch(() => {});
-        if (e.kind === 'login' || e.kind === 'blocked') {
-          // Rest nicht mehr versuchen – zurückmelden, damit nichts hängen bleibt
+        if (e.kind === 'login' || e.kind === 'blocked' || e.kind === 'denied') {
+          // Rest nicht mehr versuchen (sonst hagelt es gleiche Ablehnungen) – zurückmelden, damit nichts hängen bleibt
           for (const rest of ob.items.slice(i + 1)) await api('POST', `/api/ext/outbox/${rest.id}`, { ok: false, error: e.message }).catch(() => {});
           throw e;
         }

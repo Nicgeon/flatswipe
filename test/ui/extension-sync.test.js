@@ -22,7 +22,7 @@ function fakeKa() {
     'ab1:2cd3ef:3gh4ij5k': { role: 'Buyer', cat: '195', buyerName: 'Ich selbst', adId: '3009999999', adTitle: 'Fremde Wohnung', messages: [msg('OUTBOUND', 'Ist das noch da?', 5)] },
     'zz9:8yy7xx:6ww5vv4u': { role: 'Seller', cat: '161', buyerName: 'Sofa-Käufer', adId: '3008888888', adTitle: 'Sofa', messages: [msg('INBOUND', 'Sofa noch da?', 5)] },
   };
-  const ka = { convs, msg, requests: [], sent: [], mode: 'ok' };
+  const ka = { convs, msg, requests: [], sent: [], mode: 'ok', deny: null, phone: false };   // deny: '403' | '401out' (Senden wird abgelehnt)
   const last = c => c.messages[c.messages.length - 1];
   ka.handle = async route => {
     const req = route.request(), url = new URL(req.url());
@@ -31,6 +31,7 @@ function fakeKa() {
     if (ka.mode === 'blocked') return route.fulfill({ status: 429, contentType: 'text/html', body: '<html>IP-Bereich vorübergehend gesperrt</html>' });
     if (url.host === 'www.kleinanzeigen.de') {
       if (ka.mode === 'loggedout') return route.fulfill({ status: 200, contentType: 'text/html', body: '<html><form id="login"></form></html>' });
+      if (url.pathname === '/messagebox-api/view' && ka.deny === '401out') return route.fulfill({ status: 200, contentType: 'text/html', body: '<html><form id="login"></form></html>' });
       if (url.pathname === '/messagebox-api/view') return json(200, { user: { id: Number(UID), contactName: 'Vera K.', email: 'vera@example.org' }, csrfToken: { token: 't', headerName: 'X-CSRF-TOKEN' } });
       if (url.pathname === '/m-access-token.json') return json(200, { expiration: Math.floor(Date.now() / 1000) + 3600 }, { authorization: 'Bearer ' + TOKEN });
       return route.fulfill({ status: 404, body: '' });
@@ -40,6 +41,8 @@ function fakeKa() {
     const h = req.headers();
     if (h.authorization !== 'Bearer ' + TOKEN || h['x-ecg-user-agent'] !== 'messagebox-1') return json(401, { error: 'unauthorized' });
     const base = `/messagebox/api/users/${UID}/conversations`;
+    if (url.pathname === '/user-trust/users/current/verifications/phone/required') return json(200, { required: ka.phone });
+    if (req.method() === 'POST' && ka.deny) return ka.deny === '403' ? json(403, { message: 'Forbidden by policy' }) : json(401, { error: 'unauthorized' });
     if (req.method() === 'GET' && url.pathname === base) {
       ok_paging = url.searchParams.get('page') === '0';
       return json(200, { conversations: Object.entries(convs).map(([id, c]) => ({ id, role: c.role, adL1CategoryId: c.cat, buyerName: c.buyerName, adId: c.adId, adTitle: c.adTitle,
@@ -131,6 +134,32 @@ let ok_paging = false;
     await sw.evaluate(() => tick());
     o = await api('GET', '/api/ll/overview');
     ok(o.contacts.some(c => c.name === 'Lea Neu') && ka.sent.length === 3 && /Lea/.test(ka.sent[2].text), 'new inquiry: imported and answered automatically within one run');
+
+    // Senden abgelehnt: nicht blind "abgemeldet" melden, sondern prüfen und den Grund nennen; der Rest wartet nicht im Dauerlauf
+    const posts = () => ka.requests.filter(r => /^POST/.test(r)).length;
+    const msgOf = async id => (await api('GET', `/api/ll/contacts/${id}`)).messages.filter(m => m.direction === 'out').pop();
+    ka.deny = '403';
+    await api('POST', `/api/ll/contacts/${kim.id}/send`, { body: 'Zweite Antwort' });
+    await api('POST', `/api/ll/contacts/${jonas.id}/send`, { body: 'Dritte Antwort' });
+    const p0 = posts();
+    await sw.evaluate(() => tick());
+    let km = await msgOf(kim.id), jm = await msgOf(jonas.id);
+    ok(km.status === 'failed' && /lehnt das Senden ab/.test(km.error) && /HTTP 403/.test(km.error) && /Forbidden by policy/.test(km.error) && !/nicht angemeldet/.test(km.error),
+       'denied while logged in (403): says so, with status and reason, not "not logged in": ' + km.error);
+    ok(jm.status === 'failed' && jm.error === km.error && posts() === p0 + 1, 'the rest of the queue is not tried (one POST only), but reported');
+    ok(!/Forbidden/.test(JSON.stringify(await sw.evaluate(() => chrome.storage.local.get('kaSeen')))), 'no response text stored in the sync marks');
+    ka.phone = true;
+    await api('POST', `/api/ll/messages/${km.id}/retry`); await sw.evaluate(() => tick());
+    km = await msgOf(kim.id);
+    ok(km.status === 'failed' && /Telefonnummer/.test(km.error), 'phone confirmation required → tells exactly that: ' + km.error);
+    ka.phone = false; ka.deny = '401out';
+    await api('POST', `/api/ll/messages/${km.id}/retry`); await sw.evaluate(() => tick());
+    km = await msgOf(kim.id);
+    ok(km.status === 'failed' && /nicht angemeldet/.test(km.error), 'rejected AND the login check fails → "not logged in": ' + km.error);
+    ka.deny = null;
+    await api('POST', `/api/ll/messages/${km.id}/retry`); await api('POST', `/api/ll/messages/${jm.id}/retry`); await sw.evaluate(() => tick());
+    km = await msgOf(kim.id); jm = await msgOf(jonas.id);
+    ok(km.status === 'sent' && jm.status === 'sent' && ka.sent.some(x => x.text === 'Zweite Antwort') && ka.sent.some(x => x.text === 'Dritte Antwort'), 'after the problem is gone, "retry" sends both');
 
     // Sperre: sofort aufhören, 2 Stunden Pause, keine weiteren Anfragen
     ka.mode = 'blocked';
