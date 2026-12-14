@@ -53,7 +53,7 @@ const ext = token => (method, p, body) => fetch(B + p, { method, headers: { 'Con
 
     // Erweiterung ohne Senden (erste Version) → kein "Senden"-Knopf
     await page.locator('.ll-card', { hasText: 'Kim' }).click(); await page.waitForTimeout(500);
-    ok(await page.isHidden('#ll-c-send') && /nächsten Update/.test(await page.textContent('#ll-c-reply-hint')), `${L}: extension cannot send yet → no "Senden", honest hint`);
+    ok(await page.isHidden('#ll-c-send') && /aktualisieren/.test(await page.textContent('#ll-c-reply-hint')), `${L}: extension cannot send yet → no "Senden", honest hint`);
     await page.click('#ll-c-back'); await page.waitForTimeout(400);
     // Update der Erweiterung meldet "kann senden"
     await fetch(B + '/api/ext/status', { headers: { Authorization: 'Bearer ' + p.token, 'X-Flatswipe-Ext': '0.2.0', 'X-Flatswipe-Caps': 'sync,send,quatsch' } });

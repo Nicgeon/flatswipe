@@ -49,14 +49,21 @@ const ext = token => async (method, p, body) => {
   // sync
   const conv = (id, name, msgs) => ({ conv_ref: id, name, ad: { ad_ref: '3579806205', title: 'Altbau 3 Zimmer', url: 'https://www.kleinanzeigen.de/s-anzeige/x/3579806205' }, messages: msgs });
   let r = await E('POST', '/api/ext/sync', { account: 'Vera K.', conversations: [
-    conv('c-1', 'Kim Meyer', [{ ext_id: 'm1', direction: 'in', body: 'Hallo, ist die Wohnung noch frei? Tel 0151 23456789', sent_at: '2026-12-10T09:00:00Z' }]),
-    conv('c-2', 'Jonas', [{ ext_id: 'm2', direction: 'in', body: 'Guten Tag!', sent_at: '2026-12-10 10:00:00' }, { ext_id: 'bad', direction: 'in', body: '   ' }]),
+    conv('c-1', 'Kim Meyer', [{ ext_id: 'm1', direction: 'in', body: 'Hallo, ist die Wohnung noch frei? Tel 0151 23456789', sent_at: new Date(Date.now() - 3600e3).toISOString() }]),
+    conv('c-2', 'Jonas', [{ ext_id: 'm2', direction: 'in', body: 'Guten Tag!', sent_at: new Date(Date.now() - 7200e3).toISOString().replace('T', ' ').slice(0, 19) }, { ext_id: 'bad', direction: 'in', body: '   ' }]),
+    // alte Anfrage (beim ersten Verbinden) und bereits beantwortete: keine automatische Antwort
+    conv('c-old', 'Alt', [{ ext_id: 'o1', direction: 'in', body: 'Noch frei?', sent_at: new Date(Date.now() - 3 * 86400e3).toISOString() }]),
+    conv('c-done', 'Beantwortet', [{ ext_id: 'd1', direction: 'in', body: 'Noch frei?', sent_at: new Date(Date.now() - 3600e3).toISOString() },
+                                   { ext_id: 'd2', direction: 'out', body: 'Ja, gern.', sent_at: new Date(Date.now() - 1800e3).toISOString() }]),
+    conv('c-zone', 'Zeitzone', [{ ext_id: 'z1', direction: 'in', body: 'Hallo', sent_at: '2026-12-01T10:06:58.621+0100' }]),
     { name: 'ohne Referenz', messages: [{ ext_id: 'x', body: 'y' }] },
   ] });
-  ok(r.success && r.messages === 2 && r.contacts === 2 && r.auto_replies === 2, 'sync: 2 new contacts, 2 messages, 2 auto replies queued');
+  ok(r.success && r.messages === 6 && r.contacts === 5 && r.auto_replies === 2, 'sync: 5 new contacts, 6 messages, auto replies only for the 2 fresh unanswered ones: ' + JSON.stringify(r));
   r = await E('POST', '/api/ext/sync', { conversations: [conv('c-1', 'Kim Meyer', [{ ext_id: 'm1', direction: 'in', body: 'Hallo, ist die Wohnung noch frei? Tel 0151 23456789' }])] });
   ok(r.messages === 0 && r.contacts === 0, 'same messages again → nothing new');
   let o = await V('GET', '/api/ll/overview');
+  const zone = o.contacts.find(c => c.name === 'Zeitzone');
+  ok(zone && (await V('GET', `/api/ll/contacts/${zone.id}`)).messages[0].sent_at === '2026-12-01 09:06:58', 'time with zone offset stored as UTC');
   const kim = o.contacts.find(c => c.name === 'Kim Meyer');
   ok(kim && kim.channel === 'kleinanzeigen' && o.ads.some(a => a.ad_ref === '3579806205'), 'contact + ad created');
   st = await V('GET', '/api/ll/ka');

@@ -10,7 +10,8 @@ const EXT = path.join(__dirname, '..', '..', 'extension');
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'flatswipe-ext-'));
   // Erweiterungen laufen nur im vollen Chromium (neuer Headless-Modus), nicht in der "headless shell"
   const ctx = await chromium.launchPersistentContext(profile, { ...launchOptions, ...(launchOptions.executablePath ? {} : { channel: 'chromium' }), headless: true,
-    args: [...(launchOptions.args || []), `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`] });
+    args: [...(launchOptions.args || []), `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`,
+           '--host-resolver-rules=MAP *.kleinanzeigen.de ~NOTFOUND'] });     // nie das echte Kleinanzeigen
   const errs = [];
   try {
     let [sw] = ctx.serviceWorkers();
@@ -83,6 +84,7 @@ const EXT = path.join(__dirname, '..', '..', 'extension');
 
     // aufzeichnen
     ok(await popup.isHidden('#perm'), 'access to kleinanzeigen.de granted → no permission prompt in the menu');
+    await popup.click('summary');                                // Diagnose ist eingeklappt
     await popup.check('#recording');
     await sw.evaluate(() => new Promise(res => { const t = setInterval(() => chrome.storage.local.get('captures').then(s => { if ((s.captures || []).some(c => c.kind === 'res')) { clearInterval(t); res(); } }), 100); setTimeout(res, 6000); }));
     ok((await sw.evaluate(() => chrome.storage.local.get('captures'))).captures.some(c => c.kind === 'res'), 'switched on after the page loaded → load list of the open page is reported');

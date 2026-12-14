@@ -22,7 +22,9 @@
   function scrubUrl(u) {
     try {
       const url = new URL(u, location.href);
-      const path = url.pathname.split('/').map(seg => (/@/.test(seg) ? ':email' : /\d{4,}|^[0-9a-z_-]{16,}$/i.test(seg) && /\d/.test(seg) ? ':id' : seg.replace(/\d{5,}/g, ':id'))).join('/');
+      // Kennungen: lange Zahlen oder längere Zeichenfolgen mit Ziffern (auch mit ":" wie "k7m:4npqrs:8tuv9wx1")
+      const idSeg = seg => /\d{4,}/.test(seg) || (/\d/.test(seg) && seg.length >= 8 && /^[\w:.~-]+$/.test(seg) && !/\.(json|html?)$/i.test(seg));
+      const path = url.pathname.split('/').map(seg => (/@/.test(seg) ? ':email' : idSeg(decodeURIComponent(seg)) ? ':id' : seg)).join('/');
       const keys = [...url.searchParams.keys()].map(keyOk);
       return `${url.origin}${path}${keys.length ? '?' + keys.join('&') : ''}`;
     } catch (_) { return '?'; }

@@ -63,11 +63,21 @@ function cleanShape(v, depth = 0) {
   }
   return 'unbekannt';
 }
+// Zeitangaben der Erweiterung (ISO, auch mit Zeitzone) → UTC "YYYY-MM-DD HH:MM:SS"
+function toDbTime(v) {
+  if (!/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d/.test(v)) return null;
+  const hasZone = /(Z|[+-]\d\d:?\d\d)$/.test(v);
+  const t = Date.parse(hasZone ? v.replace(' ', 'T') : v.replace(' ', 'T') + 'Z');
+  return Number.isFinite(t) ? new Date(t).toISOString().replace('T', ' ').slice(0, 19) : null;
+}
+// Pfadsegment, das wie eine Kennung aussieht (lange Zahl, lange Zeichenfolge mit Ziffern, z. B. "k7m:4npqrs:8tuv9wx1")
+const idSeg = seg => /\d{4,}/.test(seg) || (/\d/.test(seg) && seg.length >= 8 && /^[\w:.~-]+$/.test(seg) && !/\.(json|html?)$/i.test(seg));
+
 function cleanUrl(u) {
   // Pfadsegmente mit IDs/Zahlen/E-Mails ersetzen, Werte in der Query entfernen
   const s = String(u || '').slice(0, 400);
   const [path, query = ''] = s.split('?');
-  const p = path.split('/').map(seg => /@/.test(seg) ? ':email' : /\d{4,}|^[0-9a-z_-]{16,}$/i.test(seg) && /\d/.test(seg) ? ':id' : seg.replace(/\d{5,}/g, ':id')).join('/');
+  const p = path.split('/').map(seg => /@/.test(seg) ? ':email' : idSeg(seg) ? ':id' : seg).join('/');
   const q = query ? query.split('&').map(kv => cleanKey(kv.split('=')[0])).filter(Boolean).join('&') : '';
   return q ? `${p}?${q}` : p;
 }
@@ -288,15 +298,17 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, guard, pairLimiter }) {
       const conv_ref = s(cv?.conv_ref).slice(0, 100);
       if (!conv_ref) continue;
       const ad = cv.ad && s(cv.ad.ad_ref) ? { ad_ref: s(cv.ad.ad_ref).slice(0, 30), title: s(cv.ad.title).slice(0, 200), url: s(cv.ad.url).slice(0, 500) } : null;
+      let newContact = null;
       for (const m of (Array.isArray(cv.messages) ? cv.messages : []).slice(0, 300)) {
         const body = s(m?.body).slice(0, 20000);
         if (!body.trim() || !s(m.ext_id)) continue;
         const r = ll.importMessage(uid, { channel: 'kleinanzeigen', conv_ref, name: s(cv.name).slice(0, 100), ad, direction: m.direction === 'out' ? 'out' : 'in',
-          body, sent_at: /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?/.test(s(m.sent_at)) ? s(m.sent_at).replace('T', ' ').slice(0, 19) : null, ext_id: s(m.ext_id).slice(0, 100) });
+          body, sent_at: toDbTime(s(m.sent_at)), ext_id: s(m.ext_id).slice(0, 100), noAuto: true });
         if (r.isNewMessage) messages++;
-        if (r.isNewContact) contacts++;
-        if (r.autoReply) autoReplies++;
+        if (r.isNewContact) { contacts++; newContact = r.contactId; }
       }
+      // erst nach der ganzen Unterhaltung entscheiden: nur neue, unbeantwortete, frische Anfragen
+      if (newContact && ll.autoReplyIfFresh(uid, newContact)) autoReplies++;
     }
     setConn(uid, { last_sync: new Date().toISOString().replace('T', ' ').slice(0, 19), last_error: '', ...(req.body?.account ? { account: s(req.body.account).slice(0, 100) } : {}) });
     saveDb();

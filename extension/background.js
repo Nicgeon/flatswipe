@@ -7,10 +7,14 @@
  * Gespeichert wird nur lokal in der Erweiterung: Flatswipe-Adresse, Token, Einstellungen, Diagnose.
  */
 const ext = globalThis.browser || globalThis.chrome;
+// Chrome lädt nur background.js als Service Worker; Firefox lädt ka.js vorher selbst (manifest "scripts")
+if (typeof KA === 'undefined' && typeof importScripts === 'function') importScripts('ka.js');
 const VERSION = ext.runtime.getManifest().version;
 const ALARM = 'flatswipe-sync';
 const MAX_CAPTURES = 150;
-const CAPS = [];          // was diese Version kann: 'sync' (abholen), 'send' (senden) – kommt mit dem Kleinanzeigen-Adapter
+const CAPS = ['sync', 'send'];   // was diese Version kann: abholen und senden (ka.js)
+const PAUSE_BLOCKED_MS = 2 * 60 * 60 * 1000;    // nach einer Sperre durch Kleinanzeigen: 2 Stunden Ruhe
+const MIN_MANUAL_MS = 60 * 1000;                // "Jetzt abgleichen" höchstens einmal pro Minute
 
 const get = keys => ext.storage.local.get(keys);
 const set = obj => ext.storage.local.set(obj);
@@ -54,7 +58,8 @@ async function pair({ key, code, name }) {
 
 async function unpair() {
   await api('POST', '/api/ext/unpair').catch(() => {});
-  await set({ token: null, paired: false, user: '', status: null, recording: false });
+  KA.forget();
+  await set({ token: null, paired: false, user: '', status: null, recording: false, kaSeen: {}, kaUserId: null, kaAccount: '', kaState: null, kaPausedUntil: 0 });
   await ext.alarms.clear(ALARM);
   setBadge('');
 }
@@ -64,16 +69,66 @@ async function schedule() {
   await ext.alarms.create(ALARM, { periodInMinutes: Math.max(1, interval), delayInMinutes: 0.1 });
 }
 
-// Regelmäßiger Lauf: bei Flatswipe melden. (Abholen/Senden kommt hier dazu.)
-async function tick() {
+// Regelmäßiger Lauf: bei Flatswipe melden, Kleinanzeigen abgleichen, wartende Antworten senden.
+let running = null;
+function tick(opts) { return running || (running = run(opts || {}).finally(() => { running = null; })); }
+
+async function run({ manual }) {
   const { token } = await get('token');
   if (!token) return;
+  let status;
   try {
-    const s = await api('GET', '/api/ext/status');
-    await set({ status: { user: s.user, outbox: s.outbox, last_sync: s.last_sync, checked: new Date().toISOString() }, lastError: '' });
-    setBadge(s.outbox ? s.outbox : '');
+    status = await api('GET', '/api/ext/status');
+    await set({ status: { user: status.user, outbox: status.outbox, last_sync: status.last_sync, checked: new Date().toISOString() }, lastError: '' });
   } catch (e) {
     await set({ lastError: e.message });
+    setBadge('!', '#d04848');
+    return;
+  }
+  const { kaSync = true, kaPausedUntil = 0, kaLastManual = 0 } = await get(['kaSync', 'kaPausedUntil', 'kaLastManual']);
+  if (!kaSync) { setBadge(status.outbox || ''); return; }
+  if (Date.now() < kaPausedUntil) {
+    await set({ kaState: { ok: false, at: new Date().toISOString(), error: `Kleinanzeigen hat den Zugriff gesperrt – nächster Versuch ab ${new Date(kaPausedUntil).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}.` } });
+    setBadge('!', '#d04848');
+    return;
+  }
+  if (manual) {
+    if (Date.now() - kaLastManual < MIN_MANUAL_MS) throw new Error('Gerade erst abgeglichen – bitte eine Minute warten.');
+    await set({ kaLastManual: Date.now() });
+  }
+  try {
+    // 1) abholen
+    const { kaSeen = {} } = await get('kaSeen');
+    const ch = await KA.fetchChanges(kaSeen);
+    const result = await api('POST', '/api/ext/sync', { conversations: ch.conversations, account: ch.account });   // auch leer: zuletzt abgeglichen
+    await set({ kaSeen: { ...kaSeen, ...ch.marks } });
+    // 2) senden (Antworten aus Flatswipe, automatische Erstantworten)
+    let sent = 0, failed = 0;
+    const ob = await api('GET', '/api/ext/outbox');
+    for (let i = 0; i < ob.items.length; i++) {
+      const it = ob.items[i];
+      try {
+        await KA.send(it.conv_ref, it.body);
+        await api('POST', `/api/ext/outbox/${it.id}`, { ok: true });
+        sent++;
+      } catch (e) {
+        failed++;
+        await api('POST', `/api/ext/outbox/${it.id}`, { ok: false, error: e.message }).catch(() => {});
+        if (e.kind === 'login' || e.kind === 'blocked') {
+          // Rest nicht mehr versuchen – zurückmelden, damit nichts hängen bleibt
+          for (const rest of ob.items.slice(i + 1)) await api('POST', `/api/ext/outbox/${rest.id}`, { ok: false, error: e.message }).catch(() => {});
+          throw e;
+        }
+      }
+    }
+    await set({ kaState: { ok: true, at: new Date().toISOString(), listed: ch.listed, other: ch.other, pending: ch.pending,
+                           imported: result.messages || 0, contacts: result.contacts || 0, sent, failed } });
+    setBadge(failed ? '!' : '', failed ? '#d04848' : undefined);
+  } catch (e) {
+    const blocked = e && e.kind === 'blocked';
+    if (blocked) await set({ kaPausedUntil: Date.now() + PAUSE_BLOCKED_MS });
+    await set({ kaState: { ok: false, at: new Date().toISOString(), error: e.message, kind: (e && e.kind) || 'other' } });
+    await api('POST', '/api/ext/error', { error: e.message }).catch(() => {});
     setBadge('!', '#d04848');
   }
 }
@@ -169,6 +224,8 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case 'pair': return pair(msg);
       case 'unpair': return unpair();
       case 'tick': return tick();
+      case 'syncNow': return tick({ manual: true });
+      case 'setSync': await set({ kaSync: !!msg.on, ...(msg.on ? { kaPausedUntil: 0 } : {}) }); if (msg.on) tick(); return null;
       case 'sendDiagnose': return sendDiagnose();
       case 'clearDiagnose': return set({ captures: [], pages: [], dom: [], statsByPage: {} });
       default: return null;

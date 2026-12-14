@@ -23,3 +23,8 @@ hr { border:0; border-top:1px solid var(--border); margin:12px 0 8px; }
 .warn { border:1px solid var(--accent); border-radius:8px; padding:8px 10px; margin:8px 0; }
 .warn button { margin-top:4px; }
 [hidden] { display:none !important; }
+.small { font-size:12px; }
+details summary { cursor:pointer; list-style:none; }
+details summary h2 { display:inline; }
+details summary::before { content:'▸ '; color:var(--muted); }
+details[open] summary::before { content:'▾ '; }

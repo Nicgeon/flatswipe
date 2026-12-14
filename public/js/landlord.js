@@ -165,7 +165,7 @@
     $id('ll-c-send').hidden = !canSend;
     $id('ll-c-sent').hidden = canSend;
     $id('ll-c-reply-hint').textContent = canSend ? 'Geht über die Flatswipe-Erweiterung raus, sobald dein Browser das nächste Mal abgleicht.'
-      : c.channel === 'kleinanzeigen' ? (kaUi.conn && kaUi.conn.status === 'connected' ? 'Senden über die Erweiterung kommt mit ihrem nächsten Update – bis dahin kopieren und bei Kleinanzeigen abschicken.'
+      : c.channel === 'kleinanzeigen' ? (kaUi.conn && kaUi.conn.status === 'connected' ? 'Deine gekoppelte Erweiterung kann noch nicht senden – bitte auf die neueste Version aktualisieren. Bis dahin kopieren und bei Kleinanzeigen abschicken.'
         : 'Zum Senden aus Flatswipe die Erweiterung koppeln (Banner oben) – oder kopieren und bei Kleinanzeigen abschicken.')
       : 'Kopieren und selbst abschicken, dann festhalten.';
     $id('ll-c-thread').scrollTop = 1e9;
@@ -595,7 +595,7 @@
     const n = c.devices.length;
     el.innerHTML = c.status === 'connected'
       ? `<span>${icon(c.last_error ? 'alert' : 'check', 'sm')}Kleinanzeigen-Chat über ${n === 1 ? esc(c.devices[0].name) : `${n} Geräte`}${c.account ? ` · ${esc(c.account)}` : ''}
-           ${c.last_sync ? ` · abgeglichen ${esc(ago(c.last_sync))}` : c.can_sync ? '' : ' · gekoppelt – Abholen kommt mit dem nächsten Update der Erweiterung'}${c.last_error ? ` – ${esc(c.last_error)}` : ''}</span>
+           ${c.last_sync ? ` · abgeglichen ${esc(ago(c.last_sync))}` : c.can_sync ? ' · gekoppelt, erster Abgleich folgt' : ' · gekoppelt – Erweiterung bitte aktualisieren, diese Version holt noch nichts ab'}${c.last_error ? ` – ${esc(c.last_error)}` : ''}</span>
          <span class="ka-banner-actions"><button type="button" class="btn-ghost compact" data-ka="diag">Diagnose</button>
          <button type="button" class="btn-ghost compact" data-ka="setup">Geräte</button></span>`
       : `<span>${icon('link', 'sm')}Kleinanzeigen-Chat verbinden – mit der Flatswipe-Erweiterung in deinem Browser</span>

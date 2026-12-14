@@ -190,15 +190,33 @@ function init(db, { dbAll, dbGet, dbRun }) {
     // Automatische erste Antwort: neue Unterhaltung aus einem Anschluss, erste Vorlage mit "automatisch", die für die Anzeige gilt.
     // Sie wartet als "queued", bis der Anschluss sie verschickt.
     let autoReply = null;
-    if (isNewContact && m.direction !== 'out' && channel !== 'manual') {
-      const t = templatesOf(uid).find(x => x.auto_first && (!x.ad_ids.length || x.ad_ids.includes(c.ad_id)));
-      if (t) {
-        const { text } = renderFor(uid, t.body, c);
-        addReply(uid, c, text, { status: 'queued', template: t });
-        autoReply = { template: t.name };
-      }
-    }
+    if (isNewContact && m.direction !== 'out' && channel !== 'manual' && !m.noAuto) autoReply = queueAutoReply(uid, c);
     return { contactId: c.id, isNewContact, isNewMessage: true, autoReply };
+  }
+
+  function queueAutoReply(uid, c) {
+    const t = templatesOf(uid).find(x => x.auto_first && (!x.ad_ids.length || x.ad_ids.includes(c.ad_id)));
+    if (!t) return null;
+    const { text } = renderFor(uid, t.body, c);
+    addReply(uid, c, text, { status: 'queued', template: t });
+    return { template: t.name };
+  }
+
+  /**
+   * Automatische erste Antwort nach dem Abgleich einer ganzen Unterhaltung (Erweiterung):
+   * nur, wenn noch niemand geantwortet hat und die Anfrage frisch ist – beim ersten Verbinden
+   * bekommen alte Unterhaltungen also keine automatische Antwort.
+   */
+  const AUTO_MAX_AGE_H = 24;
+  function autoReplyIfFresh(uid, contactId) {
+    const c = dbGet('SELECT * FROM ll_contacts WHERE id=? AND user_id=?', [contactId, uid]);
+    if (!c || c.channel === 'manual') return null;
+    if (dbGet("SELECT 1 FROM ll_messages WHERE contact_id=? AND direction='out'", [c.id])) return null;
+    const last = dbGet("SELECT MAX(sent_at) AS at FROM ll_messages WHERE contact_id=? AND direction='in'", [c.id]);
+    if (!last || !last.at) return null;
+    const age = Date.now() - Date.parse(String(last.at).replace(' ', 'T') + 'Z');
+    if (!(age <= AUTO_MAX_AGE_H * 3600e3)) return null;
+    return queueAutoReply(uid, c);
   }
 
   const parse = (j, d) => { try { const v = JSON.parse(j); return v == null ? d : v; } catch (_) { return d; } };
@@ -211,7 +229,7 @@ function init(db, { dbAll, dbGet, dbRun }) {
     };
   }
 
-  return { stagesOf, adFor, importMessage, contactSummary, parse, settingsOf, templatesOf, renderFor, addReply,
+  return { stagesOf, adFor, importMessage, autoReplyIfFresh, contactSummary, parse, settingsOf, templatesOf, renderFor, addReply,
            deleteContacts, expiredIds, purgeExpired, adCleanup };
 }
 
