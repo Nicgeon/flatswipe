@@ -2657,15 +2657,17 @@ async function runStatusCheck() {
       const label = status === 'reserved' ? 'jetzt reserviert' : 'jetzt offline';
       notifyListingWatchers(id, `📌 Inserat ${label}`, listing?.title || '').catch(() => {});
     },
-    (id, fieldChanges, fresh) => {
+    (id, allChanges, fresh) => {
+      // Korrekturen (z. B. Kaltmiete statt fälschlich Warmmiete) still übernehmen: kein Verlauf, keine Meldung
+      const fieldChanges = allChanges.filter(c => !c.correction);
       for (const { field, oldVal, newVal } of fieldChanges) {
         dbRun('INSERT INTO listing_changes (listing_id,field,old_value,new_value) VALUES (?,?,?,?)',
           [id, field, oldVal, newVal]);
       }
-      const setClauses = fieldChanges.map(c => `${c.field}=?`).join(', ');
-      dbRun(`UPDATE listings SET ${setClauses} WHERE id=?`, [...fieldChanges.map(c => c.newVal), id]);
+      const setClauses = allChanges.map(c => `${c.field}=?`).join(', ');
+      dbRun(`UPDATE listings SET ${setClauses} WHERE id=?`, [...allChanges.map(c => c.newVal), id]);
       saveDb();
-      console.log(`[Status] Inserat ${id} geändert: ${fieldChanges.map(c => c.field).join(', ')}`);
+      console.log(`[Status] Inserat ${id} geändert: ${allChanges.map(c => c.field + (c.correction ? ' (Korrektur)' : '')).join(', ')}`);
 
       // Only nudge watchers for the changes people actually care about —
       // a price drop or a rewritten title, not every minor field tweak.

@@ -1697,7 +1697,10 @@ async function checkExistingListings(listings, onStatusChange, onFieldChange) {
         for (const field of TRACKED_FIELDS) {
           const oldVal = (listing[field] || '').trim();
           const newVal = (fresh[field]  || '').trim();
-          if (newVal && oldVal !== newVal) changes.push({ field, oldVal, newVal });
+          if (!newVal || oldVal === newVal) continue;
+          // Korrektur statt Änderung: früher wurde die Warmmiete als Kaltmiete gespeichert (Anzeige ohne Kaltmiete)
+          const correction = field === 'price_cold' && oldVal === (fresh.price || '').trim() && euroNum(newVal) < euroNum(oldVal);
+          changes.push(correction ? { field, oldVal, newVal, correction: true } : { field, oldVal, newVal });
         }
         if (changes.length) {
           onFieldChange(listing.id, changes, fresh);

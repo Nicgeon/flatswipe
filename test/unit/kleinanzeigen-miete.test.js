@@ -21,6 +21,13 @@ let fails = 0; const eq = (a, b, m) => { if (JSON.stringify(a) !== JSON.stringif
   d = await P.scrapeListing(Object.keys(PAGES)[1], { lite: true });
   eq([d.price_cold, d.price, d.nebenkosten, d.heizkosten], ['800 €', '987 €', '127 €', '60 €'], 'explicit Kaltmiete is kept as is');
   eq([P.euroNum('1.234,50 €'), P.euroNum('927 €'), P.euroNum(''), P.euroText(800), P.euroText(1234.5)], [1234.5, 927, 0, '800 €', '1.234,50 €'], 'euro helpers');
+  // gespeicherte Wohnung mit der alten, falschen Kaltmiete: Korrektur ohne Meldung
+  const seen = [];
+  await P.checkExistingListings([{ id: 1, url: Object.keys(PAGES)[0], title: '2-Zimmer-Wohnung mit Einbauküche', price: '927 €', price_cold: '927 €', size: '50,72 m²', rooms: '2' },
+                                 { id: 2, url: Object.keys(PAGES)[1], title: '2-Zimmer-Wohnung mit Einbauküche', price: '987 €', price_cold: '850 €', size: '50,72 m²', rooms: '2' }],
+    () => {}, (id, changes) => seen.push([id, changes]));
+  eq(seen.map(([id, ch]) => [id, ch.map(c => `${c.field}:${c.oldVal}→${c.newVal}${c.correction ? ' (Korrektur)' : ''}`)]),
+     [[1, ['price_cold:927 €→800 € (Korrektur)']], [2, ['price_cold:850 €→800 €']]], 'old warm-as-cold value → marked as correction; a real rent change is not');
   console.log(fails ? `${fails} FAILS` : 'all ok');
   process.exit(fails ? 1 : 0);
 })().catch(e => { console.error('ERR', e); process.exit(1); });
