@@ -303,6 +303,17 @@ function extractListingUrls(html, searchUrl) {
 
 // ── Extract price helpers ──────────────────────────────────
 function extractPrice(text)  { const m = (text||'').match(/(\d[\d.,]*)\s*€/); return m ? m[0].trim() : ''; }
+// "1.234,50 €" → 1234.5 (0, wenn keine Zahl)
+function euroNum(text) {
+  const m = String(text || '').match(/\d[\d.,]*/);
+  if (!m) return 0;
+  const n = parseFloat(m[0].replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+  return Number.isFinite(n) ? n : 0;
+}
+// 800 → "800 €", 1234.5 → "1.234,50 €"
+function euroText(n) {
+  return n.toLocaleString('de-DE', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 }) + ' €';
+}
 function extractSize(text)   { const m = (text||'').match(/(\d[\d.,]*)\s*m[²2]/i); return m ? m[0].trim() : ''; }
 function extractRooms(text)  { const m = (text||'').match(/(\d[,.]?\d*)\s*(?:zimmer|zi\.?)/i); return m ? m[1] : ''; }
 
@@ -1374,6 +1385,7 @@ async function scrapeListing(url, opts = {}) {
         if (key === 'wohnflaeche' || key === 'flaeche')              d.size  = d.size || val;
         if (/^(kaltmiete|nettokaltmiete|grundmiete)$/.test(key))     d.price_cold = d.price_cold || extractPrice(val) || val;
       }
+      const explicitCold = !!d.price_cold;
 
       // Additional structured fields (Warmmiete, Nebenkosten, Heizkosten,
       // Kaution, Wohnungstyp, Verfügbar ab, Wohnfläche, Zimmer, Schlafzimmer,
@@ -1429,6 +1441,14 @@ async function scrapeListing(url, opts = {}) {
       d.price = costFields.price_warm
              || extractPrice($('[data-testid="price"]').text() || $('.priceintro').text() || $('strong.price-big').text())
              || d.price_cold;
+
+      // Manche Anzeigen nennen keine Kaltmiete, sondern nur Warmmiete und Nebenkosten – die Überschrift
+      // zeigt dann die Warmmiete. Statt sie als "kalt" anzuzeigen: kalt = warm − Nebenkosten − Heizkosten.
+      // (Eine Kaltmiete aus der Beschreibung, die unter der Warmmiete liegt, bleibt stehen.)
+      if (!explicitCold && costFields.price_warm) {
+        const warm = euroNum(costFields.price_warm), extra = euroNum(d.nebenkosten) + euroNum(d.heizkosten), cold = euroNum(d.price_cold);
+        if (extra > 0 && warm > extra && (!cold || cold >= warm)) d.price_cold = euroText(Math.round((warm - extra) * 100) / 100);
+      }
 
       collectKleinanzeigenImages($, d);
     }
@@ -1729,6 +1749,7 @@ async function pollSearchJob(job, exists, insert) {
 }
 
 module.exports = {
+  euroNum, euroText,
   pollSearchJob, checkExistingListings, detectPlatform, detectCategory, scrapeListing, fetchPageRaw, checkListingStatus, lookupPlaces,
   extractKleinanzeigenDetails, extractKleinanzeigenChecktags,
   validateSearchUrl, vonoviaSearchUrls, parseVonoviaDetail,
