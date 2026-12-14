@@ -47,7 +47,7 @@ function seedPlan(imgPort) {
   })) };
 }
 
-async function startServer({ plan = {}, seed = false } = {}) {
+async function startServer({ plan = {}, seed = false, env = {} } = {}) {
   const port = await freePort();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flatswipe-test-'));
   if (seed) plan = { ...plan, ...seedPlan(await startImageServer()) };
@@ -56,7 +56,7 @@ async function startServer({ plan = {}, seed = false } = {}) {
   const proc = spawn(process.execPath, ['-r', path.join(__dirname, 'fake-poll.js'), path.join(ROOT, 'server', 'index.js')], {
     cwd: ROOT,
     env: { ...process.env, PORT: String(port), DB_PATH: path.join(dir, 'test.db'), SESSION_SECRET: 'test-secret-for-the-test-suite-only',
-           FAKE_POLL: planFile, BASE_URL: '' },
+           FAKE_POLL: planFile, BASE_URL: '', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';

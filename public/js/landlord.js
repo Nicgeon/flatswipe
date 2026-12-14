@@ -26,7 +26,7 @@
 
   // ── Übersicht ─────────────────────────────────────────────
   async function loadInbox() {
-    loadKaBanner();
+    loadKaBanner(); loadMailBanner();
     const d = await api('/api/ll/overview');
     if (d.error) { $id('ll-inbox-body').innerHTML = `<p class="form-error">${esc(d.error)}</p>`; return; }
     Object.assign(ll, { stages: d.stages, ads: d.ads, contacts: d.contacts });
@@ -152,21 +152,27 @@
     document.querySelectorAll('#ll-contact [data-thumb]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.thumb) === c.thumb)));
     const STATUS = { manual: ' · selbst verschickt', queued: ' · <span class="ll-queued">wartet auf Versand</span>',
                      sending: ' · <span class="ll-queued">wird gesendet …</span>', sent: ' · gesendet', failed: ' · <span class="ll-failed">nicht gesendet</span>' };
+    const VIA = { mail: ' per E-Mail', ext: ' über die Erweiterung' };
     $id('ll-c-thread').innerHTML = messages.length ? messages.map(m => `
       <div class="ll-msg ${m.direction}">
         <div class="ll-msg-body">${esc(m.body)}</div>
-        <div class="ll-msg-meta">${m.direction === 'out' ? 'Du' : esc(c.name || 'Interessent')} · ${esc(ago(m.sent_at))}${STATUS[m.status] || ''}${m.status === 'failed' && m.error ? `: ${esc(m.error)}` : ''}</div>
+        <div class="ll-msg-meta">${m.direction === 'out' ? 'Du' : esc(c.name || 'Interessent')} · ${esc(ago(m.sent_at))}${STATUS[m.status] || ''}${m.status === 'sent' && VIA[m.via] ? VIA[m.via] : ''}${m.status === 'failed' && m.error ? `: ${esc(m.error)}` : ''}</div>
         ${m.status === 'failed' || m.status === 'queued' ? `<div class="ll-msg-actions">
           ${m.status === 'failed' ? `<button type="button" class="btn-ghost compact" data-msg-retry="${m.id}">Erneut senden</button>` : ''}
           <button type="button" class="btn-ghost compact" data-msg-drop="${m.id}">Verwerfen</button></div>` : ''}
       </div>`).join('') : '<p class="ll-col-empty">Noch keine Nachrichten.</p>';
-    // Senden über die Erweiterung nur für Kleinanzeigen-Unterhaltungen, wenn ein Gerät gekoppelt ist
-    const canSend = c.channel === 'kleinanzeigen' && kaUi.conn && kaUi.conn.can_send;
+    // Senden: der Server sagt, welcher Weg geht (Erweiterung für Kleinanzeigen-Chats, sonst E-Mail)
+    const so = detail.data.send || {};
+    const canSend = !!so.via;
     $id('ll-c-send').hidden = !canSend;
     $id('ll-c-sent').hidden = canSend;
-    $id('ll-c-reply-hint').textContent = canSend ? 'Geht über die Flatswipe-Erweiterung raus, sobald dein Browser das nächste Mal abgleicht.'
-      : c.channel === 'kleinanzeigen' ? (kaUi.conn && kaUi.conn.status === 'connected' ? 'Deine gekoppelte Erweiterung kann noch nicht senden – bitte auf die neueste Version aktualisieren. Bis dahin kopieren und bei Kleinanzeigen abschicken.'
-        : 'Zum Senden aus Flatswipe die Erweiterung koppeln (Banner oben) – oder kopieren und bei Kleinanzeigen abschicken.')
+    $id('ll-c-reply-hint').textContent = so.via === 'ext' ? 'Geht über die Flatswipe-Erweiterung raus, sobald dein Browser das nächste Mal abgleicht.'
+        + (so.mail ? ' Ist der Browser länger zu, per E-Mail.' : '')
+      : so.via === 'mail' ? (c.channel === 'kleinanzeigen' ? 'Geht per E-Mail raus und erscheint bei Kleinanzeigen im Chat.' : 'Geht per E-Mail an die Adresse aus der Anfrage.')
+      : c.channel === 'kleinanzeigen' ? (so.has_conv && kaUi.conn && kaUi.conn.status === 'connected' ? 'Deine gekoppelte Erweiterung kann noch nicht senden – bitte auf die neueste Version aktualisieren. Bis dahin kopieren und bei Kleinanzeigen abschicken.'
+        : 'Zum Senden aus Flatswipe die Erweiterung koppeln oder dein E-Mail-Postfach verbinden (oben) – oder kopieren und bei Kleinanzeigen abschicken.')
+      : c.channel === 'email' ? (so.has_mail_ref ? 'Zum Senden aus Flatswipe dein E-Mail-Postfach verbinden (oben) – oder selbst antworten und festhalten.'
+        : 'Dieses Portal gibt keine Antwortadresse weiter – bitte im Portal antworten und hier festhalten.')
       : 'Kopieren und selbst abschicken, dann festhalten.';
     $id('ll-c-thread').scrollTop = 1e9;
     $id('ll-c-suggest').innerHTML = suggestions.length ? `<div class="section-label">Erkannt in den Nachrichten</div>` + suggestions.map((s, i) => `
@@ -282,7 +288,7 @@
       const r = await api(`/api/ll/contacts/${detail.id}/send`, { method: 'POST', body: { body, template_id: detail.templateId } });
       if (r.error) return toast('❌ ' + r.error);
       $id('ll-c-reply').value = ''; detail.templateId = null;
-      toast('📤 Wird beim nächsten Abgleich gesendet');
+      toast(r.via === 'mail' ? '📤 Wird per E-Mail gesendet' : '📤 Wird beim nächsten Abgleich gesendet');
       await openContact(detail.id);
       loadInbox();
     });
@@ -664,8 +670,122 @@
     });
   }
 
+  // ── E-Mail-Postfach (IMAP/SMTP) ───────────────────────────
+  const mailUi = { acc: null, presets: [] };
+
+  async function loadMailBanner() {
+    const d = await api('/api/ll/mail');
+    const el = $id('mail-banner');
+    if (d.error) { el.hidden = true; return; }
+    const a = mailUi.acc = d.account;
+    mailUi.presets = d.presets || [];
+    el.hidden = false;
+    el.dataset.status = !a ? 'disconnected' : a.status === 'error' ? 'error' : 'connected';
+    el.innerHTML = a
+      ? `<span>${icon(a.status === 'error' ? 'alert' : 'mail', 'sm')}E-Mail: ${esc(a.email)}${!a.enabled ? ' · pausiert'
+           : a.last_sync ? ` · abgerufen ${esc(ago(a.last_sync))}` : ' · erster Abruf läuft'}${a.last_error ? ` – ${esc(a.last_error)}` : ''}</span>
+         <span class="ka-banner-actions">${a.enabled ? '<button type="button" class="btn-ghost compact" data-mail="sync">Abrufen</button>' : ''}
+         <button type="button" class="btn-ghost compact" data-mail="setup">Einstellungen</button></span>`
+      : `<span>${icon('mail', 'sm')}E-Mail-Postfach verbinden – Anfragen von Kleinanzeigen, ImmoScout24, Immowelt und WG-Gesucht</span>
+         <span class="ka-banner-actions"><button type="button" class="btn-primary btn-compact" data-mail="setup">Einrichten</button></span>`;
+    hydrateIcons(el);
+  }
+
+  const presetById = id => mailUi.presets.find(p => p.id === id);
+  function applyPreset(id) {
+    const p = presetById(id);
+    $id('mail-preset').value = p ? p.id : '';
+    $id('mail-hint').hidden = !(p && p.hint);
+    $id('mail-hint').textContent = p ? p.hint : '';
+    if (p) {
+      $id('mail-imap-host').value = p.imap[0]; $id('mail-imap-port').value = p.imap[1];
+      $id('mail-smtp-host').value = p.smtp[0]; $id('mail-smtp-port').value = p.smtp[1];
+      $id('mail-save-sent').checked = !p.saves_sent;
+    }
+    $id('mail-servers').open = !p;
+  }
+  function openMailSheet() {
+    const a = mailUi.acc;
+    clr('mail-error');
+    $id('mail-preset').innerHTML = '<option value="">Andere (Server selbst eintragen)</option>' + mailUi.presets.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+    $id('mail-title').textContent = a ? 'E-Mail-Postfach' : 'E-Mail-Postfach verbinden';
+    $id('mail-email').value = a ? a.email : '';
+    $id('mail-pass').value = '';
+    $id('mail-pass-note').hidden = !a;
+    $id('mail-name').value = a ? a.name : '';
+    $id('mail-user').value = a ? a.username : '';
+    if (a) {
+      applyPreset(a.preset);
+      $id('mail-imap-host').value = a.imap_host; $id('mail-imap-port').value = a.imap_port;
+      $id('mail-smtp-host').value = a.smtp_host; $id('mail-smtp-port').value = a.smtp_port;
+      $id('mail-save-sent').checked = a.save_sent;
+      $id('mail-servers').open = false;
+    } else { applyPreset(''); $id('mail-imap-host').value = $id('mail-smtp-host').value = ''; $id('mail-imap-port').value = 993; $id('mail-smtp-port').value = 465; }
+    $id('mail-state').textContent = !a ? '' : a.status === 'error' ? `Problem: ${a.last_error}` : !a.enabled ? 'Abruf pausiert.'
+      : `Verbunden${a.last_sync ? ` · zuletzt abgerufen ${ago(a.last_sync)}` : ''} · alle ${a.interval_min} Minuten.`;
+    $id('mail-save').textContent = a ? 'Speichern' : 'Verbinden';
+    $id('mail-sync').hidden = !a || !a.enabled;
+    $id('mail-pause').hidden = !a;
+    $id('mail-pause').textContent = a && !a.enabled ? 'Fortsetzen' : 'Pausieren';
+    $id('mail-remove').hidden = !a;
+    sheets.open('mail-sheet');
+  }
+  async function mailSync() {
+    const r = await api('/api/ll/mail/sync', { method: 'POST' });
+    if (r.account) mailUi.acc = r.account;
+    if (r.error) { toast('❌ ' + r.error); loadMailBanner(); return; }
+    toast(r.busy ? '⏳ Abruf läuft gerade' : r.imported ? `📥 ${r.imported} neue Nachricht${r.imported === 1 ? '' : 'en'}` : '📭 Nichts Neues');
+    loadInbox();
+  }
+
+  function bindMail() {
+    $id('mail-banner').addEventListener('click', e => {
+      const b = e.target.closest('[data-mail]');
+      if (!b) return;
+      if (b.dataset.mail === 'setup') openMailSheet();
+      if (b.dataset.mail === 'sync') mailSync();
+    });
+    // Anbieter an der Adresse erkennen (nur solange noch keiner gewählt wurde)
+    $id('mail-email').addEventListener('input', e => {
+      const dom = e.target.value.trim().toLowerCase().split('@')[1] || '';
+      const p = mailUi.presets.find(x => x.match.includes(dom));
+      if (p && $id('mail-preset').value !== p.id) applyPreset(p.id);
+    });
+    $id('mail-preset').addEventListener('change', e => applyPreset(e.target.value));
+    $id('mail-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      clr('mail-error');
+      const btn = $id('mail-save'), label = btn.textContent;
+      btn.disabled = true; btn.textContent = 'Verbindung wird geprüft …';
+      const r = await api('/api/ll/mail', { method: 'PUT', body: {
+        email: $id('mail-email').value, password: $id('mail-pass').value, preset: $id('mail-preset').value, name: $id('mail-name').value,
+        imap_host: $id('mail-imap-host').value, imap_port: Number($id('mail-imap-port').value), smtp_host: $id('mail-smtp-host').value,
+        smtp_port: Number($id('mail-smtp-port').value), username: $id('mail-user').value, save_sent: $id('mail-save-sent').checked } });
+      btn.disabled = false; btn.textContent = label;
+      if (r.error) return setErr('mail-error', r.error);
+      $id('mail-pass').value = '';
+      mailUi.acc = r.account;
+      sheets.close('mail-sheet');
+      toast('✅ Postfach verbunden – der erste Abruf läuft');
+      loadMailBanner();
+      setTimeout(loadInbox, 4000);
+    });
+    $id('mail-sync').addEventListener('click', () => { sheets.close('mail-sheet'); mailSync(); });
+    $id('mail-pause').addEventListener('click', async () => {
+      const r = await api('/api/ll/mail', { method: 'PATCH', body: { enabled: !mailUi.acc.enabled } });
+      if (r.error) return setErr('mail-error', r.error);
+      mailUi.acc = r.account; openMailSheet(); loadMailBanner();
+    });
+    $id('mail-remove').addEventListener('click', async () => {
+      if (!confirm('Postfach trennen? Das gespeicherte Passwort wird gelöscht. Deine Interessenten und Nachrichten bleiben.')) return;
+      const r = await api('/api/ll/mail', { method: 'DELETE' });
+      if (r.error) return setErr('mail-error', r.error);
+      mailUi.acc = null; sheets.close('mail-sheet'); toast('Postfach getrennt'); loadMailBanner();
+    });
+  }
+
   // ── Start ─────────────────────────────────────────────────
-  bindInbox(); bindContact(); bindStages(); bindAds(); bindTemplates(); bindExport(); bindKa();
+  bindInbox(); bindContact(); bindStages(); bindAds(); bindTemplates(); bindExport(); bindKa(); bindMail();
   $id('ll-add-save').addEventListener('click', saveAdd);
   nav.register({ el: $id('ll-contact'), isOpen: () => $id('ll-contact').style.display === 'flex', close: closeContact });
   let lastDesktop = isDesktop();

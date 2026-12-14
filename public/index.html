@@ -384,6 +384,7 @@
         </div>
       </div>
       <div id="ka-banner" class="ka-banner" hidden></div>
+      <div id="mail-banner" class="ka-banner" hidden></div>
       <div id="ll-inbox-body"></div>
     </div>
   </div>
@@ -913,6 +914,45 @@
     <div class="section-label">Verbundene Geräte</div>
     <div id="ka-devices"></div>
     <p class="form-error" id="ka-error"></p>
+  </div>
+</div>
+
+<!-- E-Mail-Postfach (server/ll-mail.js) -->
+<div id="mail-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="mail-title">
+    <div class="sheet-head"><h3 id="mail-title">E-Mail-Postfach verbinden</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <p class="notify-sub">Flatswipe schaut alle 5 Minuten in deinen Posteingang und übernimmt <b>nur</b> Anfragen von Kleinanzeigen, ImmoScout24,
+      Immowelt und WG-Gesucht sowie Antworten von Interessenten, denen du schon geschrieben hast. Andere Mails werden weder gespeichert noch als gelesen markiert.
+      Deine Antworten gehen von deiner Adresse raus – bei Kleinanzeigen landen sie im Chat.</p>
+    <p class="notify-sub" id="mail-state"></p>
+    <form id="mail-form" autocomplete="off">
+      <div class="field-group"><label for="mail-email">E-Mail-Adresse</label><input type="email" id="mail-email" required maxlength="200" autocomplete="email" placeholder="du@beispiel.de"></div>
+      <div class="field-group"><label for="mail-preset">Anbieter</label><select id="mail-preset"><option value="">Andere (Server selbst eintragen)</option></select></div>
+      <p class="notify-sub mail-hint" id="mail-hint" hidden></p>
+      <div class="field-group"><label for="mail-pass">Passwort</label><input type="password" id="mail-pass" maxlength="500" autocomplete="new-password">
+        <small class="notify-sub" id="mail-pass-note" hidden>Leer lassen, um das gespeicherte Passwort zu behalten.</small></div>
+      <details id="mail-servers"><summary>Server und Benutzername</summary>
+        <div class="mail-grid">
+          <div class="field-group"><label for="mail-imap-host">Posteingang (IMAP)</label><input type="text" id="mail-imap-host" maxlength="253" placeholder="imap.beispiel.de"></div>
+          <div class="field-group"><label for="mail-imap-port">Port</label><input type="number" id="mail-imap-port" value="993" min="1" max="65535"></div>
+          <div class="field-group"><label for="mail-smtp-host">Postausgang (SMTP)</label><input type="text" id="mail-smtp-host" maxlength="253" placeholder="smtp.beispiel.de"></div>
+          <div class="field-group"><label for="mail-smtp-port">Port</label><input type="number" id="mail-smtp-port" value="465" min="1" max="65535"></div>
+        </div>
+        <div class="field-group"><label for="mail-user">Benutzername</label><input type="text" id="mail-user" maxlength="200" placeholder="meist die E-Mail-Adresse"></div>
+      </details>
+      <div class="field-group"><label for="mail-name">Absendername</label><input type="text" id="mail-name" maxlength="100" placeholder="z. B. Vera Muster"></div>
+      <label class="ll-doc"><input type="checkbox" id="mail-save-sent" checked> Kopie gesendeter Antworten im Ordner „Gesendet“ ablegen</label>
+      <p class="notify-sub">Wichtig für Kleinanzeigen: Verbinde das Postfach, mit dem du bei Kleinanzeigen angemeldet bist – nur von dieser Adresse kommen Antworten im Chat an.
+        Das Passwort liegt verschlüsselt auf dem Flatswipe-Server.</p>
+      <p class="form-error" id="mail-error"></p>
+      <div class="mail-actions">
+        <button type="submit" class="btn-primary" id="mail-save">Verbinden</button>
+        <button type="button" class="btn-secondary compact" id="mail-sync" hidden>Jetzt abrufen</button>
+        <button type="button" class="btn-ghost compact" id="mail-pause" hidden>Pausieren</button>
+        <button type="button" class="btn-ghost compact" id="mail-remove" hidden>Trennen</button>
+      </div>
+    </form>
   </div>
 </div>
 

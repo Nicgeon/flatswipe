@@ -1677,6 +1677,10 @@ body[data-mode="landlord"] .swipe-counter { display:none !important; }
 .ka-howto summary { cursor:pointer;color:var(--text2);padding:4px 0; }
 .ka-howto ol { margin:4px 0 8px;padding-left:20px; }
 .ka-howto code { font-size:.8rem;background:var(--bg3);padding:1px 5px;border-radius:5px; }
+.mail-grid { display:grid;grid-template-columns:1fr 92px;gap:0 10px; }
+.mail-actions { display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px; }
+.mail-actions [hidden], .mail-hint[hidden] { display:none; }
+#mail-servers { margin:4px 0 10px; } #mail-servers summary { cursor:pointer;font-size:.88rem;color:var(--text2, inherit);margin-bottom:8px; }
 .ka-pair { display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px; }
 .ka-pair[hidden] { display:none; }
 .ka-pair input { flex:1 1 220px;min-width:0;background:var(--bg2);border:1px solid var(--border-input);border-radius:10px;color:var(--text);font:inherit;font-size:.84rem;padding:8px 10px; }

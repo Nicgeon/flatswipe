@@ -149,7 +149,7 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, guard, pairLimiter }) {
   };
   // Hängengebliebene Sendungen (Erweiterung hat sich nicht zurückgemeldet) → fehlgeschlagen, nie doppelt senden
   const expireSending = uid => dbRun(`UPDATE ll_messages SET status='failed', error='Keine Rückmeldung der Erweiterung – bitte prüfen, ob die Nachricht bei Kleinanzeigen angekommen ist'
-    WHERE status='sending' AND claimed_at < datetime('now', ?) AND contact_id IN (SELECT id FROM ll_contacts WHERE user_id=?)`, [`-${STALE_SENDING_MS / 1000} seconds`, uid]);
+    WHERE status='sending' AND COALESCE(via,'ext')='ext' AND claimed_at < datetime('now', ?) AND contact_id IN (SELECT id FROM ll_contacts WHERE user_id=?)`, [`-${STALE_SENDING_MS / 1000} seconds`, uid]);
 
   // ── In Flatswipe (Sitzung) ──
   app.get('/api/ll/ka', guard, (req, res) => res.json({ connection: view(req.session.userId) }));
@@ -195,26 +195,31 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, guard, pairLimiter }) {
     res.json({ success: true, connection: view(uid) });
   });
 
-  // Antwort über die Erweiterung senden lassen (wartet als "queued" in der Outbox)
+  // Antwort senden lassen: über die Erweiterung (Outbox) oder per E-Mail (ll-mail.js) – wartet als "queued"
   app.post('/api/ll/contacts/:id/send', guard, (req, res) => {
     const uid = req.session.userId;
     const c = dbGet('SELECT * FROM ll_contacts WHERE id=? AND user_id=?', [req.params.id, uid]);
     if (!c) return res.status(404).json({ error: 'Interessent nicht gefunden' });
-    if (c.channel !== 'kleinanzeigen' || !c.conv_ref) return res.status(400).json({ error: 'Dieser Interessent hat keine Kleinanzeigen-Unterhaltung – bitte selbst antworten' });
-    if (!devicesOf(uid).length) return res.status(400).json({ error: 'Erst die Flatswipe-Erweiterung verbinden' });
+    if (!ll.pickVia(uid, c)) return res.status(400).json({ error: c.channel === 'kleinanzeigen' && c.conv_ref ? 'Erst die Flatswipe-Erweiterung verbinden'
+      : c.mail_ref ? 'Erst das E-Mail-Postfach verbinden' : 'Für diesen Interessenten gibt es keinen Weg zum Senden – bitte selbst antworten' });
     const body = typeof req.body?.body === 'string' ? req.body.body.trim().slice(0, 4000) : '';
     if (!body) return res.status(400).json({ error: 'Die Nachricht ist leer' });
     const template = req.body?.template_id ? dbGet('SELECT * FROM ll_templates WHERE id=? AND user_id=?', [req.body.template_id, uid]) : null;
     ll.addReply(uid, c, body, { status: 'queued', template });
     saveDb();
-    res.json({ success: true, stage_id: dbGet('SELECT stage_id FROM ll_contacts WHERE id=?', [c.id]).stage_id });
+    const m = dbGet("SELECT via FROM ll_messages WHERE contact_id=? AND direction='out' ORDER BY id DESC LIMIT 1", [c.id]);
+    res.json({ success: true, via: m && m.via, stage_id: dbGet('SELECT stage_id FROM ll_contacts WHERE id=?', [c.id]).stage_id });
   });
 
-  // Fehlgeschlagene Nachricht erneut in die Warteschlange (oder verwerfen)
+  // Fehlgeschlagene Nachricht erneut in die Warteschlange (oder verwerfen); der Weg wird neu gewählt
   app.post('/api/ll/messages/:id/retry', guard, (req, res) => {
-    const m = dbGet(`SELECT m.* FROM ll_messages m JOIN ll_contacts c ON c.id = m.contact_id WHERE m.id=? AND c.user_id=?`, [req.params.id, req.session.userId]);
+    const uid = req.session.userId;
+    const m = dbGet(`SELECT m.* FROM ll_messages m JOIN ll_contacts c ON c.id = m.contact_id WHERE m.id=? AND c.user_id=?`, [req.params.id, uid]);
     if (!m || m.status !== 'failed') return res.status(404).json({ error: 'Keine fehlgeschlagene Nachricht' });
-    dbRun("UPDATE ll_messages SET status='queued', error='', claimed_at=NULL WHERE id=?", [m.id]);
+    const via = ll.pickVia(uid, dbGet('SELECT * FROM ll_contacts WHERE id=?', [m.contact_id]));
+    if (!via) return res.status(400).json({ error: 'Gerade gibt es keinen Weg zum Senden – Erweiterung oder E-Mail-Postfach verbinden' });
+    dbRun("UPDATE ll_messages SET status='queued', error='', claimed_at=NULL, via=? WHERE id=?", [via, m.id]);
+    ll.kickQueued(uid, via);
     saveDb();
     res.json({ success: true });
   });
@@ -275,7 +280,7 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, guard, pairLimiter }) {
     const uid = req.device.user_id;
     expireSending(uid);
     const pending = dbGet(`SELECT COUNT(*) AS n FROM ll_messages m JOIN ll_contacts c ON c.id = m.contact_id
-                           WHERE c.user_id=? AND m.status='queued' AND c.channel='kleinanzeigen'`, [uid]).n;
+                           WHERE c.user_id=? AND m.status='queued' AND COALESCE(m.via,'ext')='ext' AND c.channel='kleinanzeigen' AND c.conv_ref IS NOT NULL`, [uid]).n;
     res.json({ user: req.device.username, device: req.device.name, interval_min: SYNC_INTERVAL_MIN, outbox: pending, last_sync: conn(uid)?.last_sync || null });
   });
 
@@ -327,7 +332,7 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, guard, pairLimiter }) {
     const uid = req.device.user_id;
     expireSending(uid);
     const items = dbAll(`SELECT m.id, m.body, c.conv_ref, c.name FROM ll_messages m JOIN ll_contacts c ON c.id = m.contact_id
-      WHERE c.user_id=? AND m.status='queued' AND c.channel='kleinanzeigen' AND c.conv_ref IS NOT NULL ORDER BY m.id LIMIT 10`, [uid]);
+      WHERE c.user_id=? AND m.status='queued' AND COALESCE(m.via,'ext')='ext' AND c.channel='kleinanzeigen' AND c.conv_ref IS NOT NULL ORDER BY m.id LIMIT 10`, [uid]);
     for (const it of items) dbRun("UPDATE ll_messages SET status='sending', claimed_at=CURRENT_TIMESTAMP WHERE id=?", [it.id]);
     if (items.length) saveDb();
     res.json({ items });

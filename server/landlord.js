@@ -68,6 +68,13 @@ function init(db, { dbAll, dbGet, dbRun }) {
   `);
 
   try { db.run("ALTER TABLE ll_ads ADD COLUMN viewing_slots TEXT DEFAULT ''"); } catch (_) {}   // freie Besichtigungstermine, je Zeile einer
+  // E-Mail-Anschluss (ll-mail.js): Antwortadresse der Unterhaltung (bei Kleinanzeigen das Weiterleitungs-Postfach),
+  // Betreff und letzte Message-ID für "Re:"/In-Reply-To. via = über welchen Weg eine wartende Antwort rausgeht (ext | mail).
+  for (const sql of ['ALTER TABLE ll_contacts ADD COLUMN mail_ref TEXT', "ALTER TABLE ll_contacts ADD COLUMN mail_subject TEXT DEFAULT ''",
+                     'ALTER TABLE ll_contacts ADD COLUMN mail_msgid TEXT', 'ALTER TABLE ll_messages ADD COLUMN via TEXT']) {
+    try { db.run(sql); } catch (_) {}
+  }
+  const queuedHooks = [];   // Anschlüsse, die bei neuen wartenden Antworten sofort loslegen (E-Mail)
 
   function settingsOf(uid) {
     let s = dbGet('SELECT * FROM ll_settings WHERE user_id=?', [uid]);
@@ -92,7 +99,9 @@ function init(db, { dbAll, dbGet, dbRun }) {
   }
   // Antwort festhalten (status: manual = selbst verschickt, queued = wartet auf den Anschluss); Vorlage → Ziel-Stufe
   function addReply(uid, contact, body, { status = 'manual', template = null } = {}) {
-    dbRun('INSERT INTO ll_messages (contact_id,direction,body,status) VALUES (?,?,?,?)', [contact.id, 'out', body, status]);
+    const via = status === 'queued' ? pickVia(uid, contact) : null;
+    dbRun('INSERT INTO ll_messages (contact_id,direction,body,status,via) VALUES (?,?,?,?,?)', [contact.id, 'out', body, status, via]);
+    if (via) kickQueued(uid, via);
     // Ziel-Stufe der Vorlage: nur vorwärts (Zusage/Absage immer), damit z. B. "Erste Antwort" niemanden zurückstuft
     let stage = template && template.stage_id && dbGet('SELECT id, position, kind FROM ll_stages WHERE id=? AND user_id=?', [template.stage_id, uid]);
     const cur = contact.stage_id && dbGet('SELECT position, kind FROM ll_stages WHERE id=?', [contact.stage_id]);
@@ -147,20 +156,79 @@ function init(db, { dbAll, dbGet, dbRun }) {
         if (title && !ex.title) dbRun('UPDATE ll_ads SET title=? WHERE id=?', [title, ex.id]);
         return ex.id;
       }
+    } else if (title) {
+      // ohne Nummer (manche Portal-Mails): gleiche Anzeige am Titel erkennen
+      const ex = dbGet('SELECT id FROM ll_ads WHERE user_id=? AND platform=? AND title=? ORDER BY id LIMIT 1', [uid, platform, String(title).slice(0, 200)]);
+      if (ex) return ex.id;
     }
     const r = dbRun('INSERT INTO ll_ads (user_id,platform,ad_ref,title,url) VALUES (?,?,?,?,?)',
       [uid, platform, ad_ref ? String(ad_ref) : null, (title || '').slice(0, 200), (url || '').slice(0, 2000)]);
     return r.lastInsertRowid;
   }
 
+  // ── Wege zum Senden ──
+  // Erweiterung: Kleinanzeigen-Unterhaltung mit bekannter Kennung und ein Gerät, das senden kann.
+  // E-Mail: Antwortadresse bekannt und ein eingerichtetes Postfach. Beides möglich → die Erweiterung,
+  // solange sie sich in den letzten 15 Minuten gemeldet hat, sonst E-Mail.
+  const EXT_FRESH_MIN = 15;
+  // (Tabellen der Anschlüsse fehlen, wenn landlord.js allein läuft – z. B. in Unit-Tests)
+  const safe = (fn, d) => { try { return fn(); } catch (_) { return d; } };
+  function sendOptions(uid, c) {
+    const devs = c.channel === 'kleinanzeigen' && c.conv_ref
+      ? safe(() => dbAll("SELECT last_seen FROM ll_devices WHERE user_id=? AND (',' || caps || ',') LIKE '%,send,%'", [uid]), []) : [];
+    const fresh = devs.some(d => d.last_seen && Date.now() - Date.parse(String(d.last_seen).replace(' ', 'T') + 'Z') < EXT_FRESH_MIN * 60e3);
+    const mail = !!(c.mail_ref && safe(() => dbGet('SELECT 1 FROM ll_mail_accounts WHERE user_id=? AND enabled=1', [uid]), null));
+    const ext = devs.length > 0;
+    return { ext, ext_fresh: fresh, mail, via: ext && (fresh || !mail) ? 'ext' : mail ? 'mail' : null };
+  }
+  const pickVia = (uid, c) => sendOptions(uid, c).via;
+  const onQueued = fn => queuedHooks.push(fn);
+  const kickQueued = (uid, via) => { for (const fn of queuedHooks) setImmediate(() => { try { fn(uid, via); } catch (_) {} }); };
+
+  // Gleiche Nachricht über zwei Wege (Erweiterung und E-Mail-Benachrichtigung)? Vergleich ohne Leer- und Satzzeichen,
+  // eine darf die andere fortsetzen (Mails kürzen manchmal), zeitlich nah beieinander.
+  const norm = t => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  // Nur über Wege hinweg (Kennung "mail:…" gegen Kleinanzeigen-Kennung) – zweimal "Hallo" im selben Chat bleibt zweimal.
+  function duplicateOf(contactId, direction, body, sentAt, extId) {
+    const n = norm(body);
+    if (!n || !extId) return null;
+    const rows = dbAll(`SELECT id, body FROM ll_messages WHERE contact_id=? AND direction=? AND ext_id IS NOT NULL
+                        AND (CASE WHEN ext_id LIKE 'mail:%' THEN 1 ELSE 0 END) <> ?
+                        AND ABS(julianday(sent_at) - julianday(?)) < 2`, [contactId, direction, /^mail:/.test(extId) ? 1 : 0, sentAt]);
+    return rows.find(r => {
+      const o = norm(r.body);
+      if (o === n) return true;
+      const [a, b] = o.length < n.length ? [o, n] : [n, o];
+      return a.length >= 20 && b.startsWith(a);
+    }) || null;
+  }
+  const firstName = n => (String(n || '').trim().split(/\s+/)[0] || '').toLowerCase().replace(/[^\p{L}-]/gu, '');
+  // Dieselbe Kleinanzeigen-Unterhaltung, schon über den anderen Weg bekannt (Erweiterung ↔ E-Mail):
+  // gleiche Anzeige, gleicher Vorname, und nur genau ein Kandidat – sonst lieber getrennt lassen.
+  function mergeCandidate(uid, { ad, name, missing }) {
+    const fn = firstName(name);
+    if (!fn || !ad || !ad.ad_ref) return null;
+    const rows = dbAll(`SELECT c.* FROM ll_contacts c JOIN ll_ads a ON a.id = c.ad_id WHERE c.user_id=? AND c.channel='kleinanzeigen'
+                        AND a.platform='kleinanzeigen' AND a.ad_ref=? AND c.${missing === 'conv' ? 'conv_ref' : 'mail_ref'} IS NULL
+                        AND c.${missing === 'conv' ? 'mail_ref' : 'conv_ref'} IS NOT NULL`, [uid, String(ad.ad_ref)])
+      .filter(c => firstName(c.name) === fn);
+    return rows.length === 1 ? rows[0] : null;
+  }
+
   /**
    * Nachricht aus einem Anschluss übernehmen. Legt Anzeige und Interessent bei Bedarf an.
-   * m = { channel, conv_ref, name, ad: { ad_ref, title, url }, direction, body, sent_at, ext_id }
+   * m = { channel, conv_ref | mail: { ref, subject, msg_id }, name, ad: { platform, ad_ref, title, url }, direction, body, sent_at, ext_id }
    * @returns { contactId, isNewContact, isNewMessage }
    */
   function importMessage(uid, m) {
     const channel = CHANNELS.includes(m.channel) ? m.channel : 'manual';
+    const mailRef = m.mail && m.mail.ref ? String(m.mail.ref).toLowerCase().slice(0, 200) : null;
     let c = m.conv_ref ? dbGet('SELECT * FROM ll_contacts WHERE user_id=? AND channel=? AND conv_ref=?', [uid, channel, String(m.conv_ref)]) : null;
+    if (!c && mailRef) c = dbGet('SELECT * FROM ll_contacts WHERE user_id=? AND mail_ref=? ORDER BY id LIMIT 1', [uid, mailRef]);
+    if (!c && channel === 'kleinanzeigen') {
+      c = mergeCandidate(uid, { ad: m.ad, name: m.name, missing: m.conv_ref ? 'conv' : 'mail' });
+      if (c && m.conv_ref) dbRun('UPDATE ll_contacts SET conv_ref=? WHERE id=?', [String(m.conv_ref), c.id]);
+    }
     let isNewContact = false;
     if (!c) {
       const adId = m.ad ? adFor(uid, m.ad) : null;
@@ -168,6 +236,14 @@ function init(db, { dbAll, dbGet, dbRun }) {
         [uid, adId, (m.name || '').slice(0, 100), channel, m.conv_ref ? String(m.conv_ref) : null, firstStage(uid)]);
       c = dbGet('SELECT * FROM ll_contacts WHERE id=?', [r.lastInsertRowid]);
       isNewContact = true;
+    }
+    if (mailRef) {
+      // Antwortadresse, Betreff (für "Re:") und die Message-ID der letzten eingehenden Mail merken
+      dbRun(`UPDATE ll_contacts SET mail_ref=COALESCE(mail_ref, ?), mail_subject=CASE WHEN COALESCE(mail_subject,'')='' THEN ? ELSE mail_subject END,
+             mail_msgid=COALESCE(?, mail_msgid) WHERE id=?`,
+        [mailRef, String(m.mail.subject || '').slice(0, 300), m.direction !== 'out' && m.mail.msg_id ? String(m.mail.msg_id).slice(0, 300) : null, c.id]);
+      if (!c.name && m.name) dbRun('UPDATE ll_contacts SET name=? WHERE id=?', [String(m.name).slice(0, 100), c.id]);
+      c = dbGet('SELECT * FROM ll_contacts WHERE id=?', [c.id]);
     }
     if (m.ext_id && dbGet('SELECT 1 FROM ll_messages WHERE contact_id=? AND ext_id=?', [c.id, String(m.ext_id)]))
       return { contactId: c.id, isNewContact, isNewMessage: false };
@@ -183,6 +259,8 @@ function init(db, { dbAll, dbGet, dbRun }) {
       }
     }
     const sentAt = m.sent_at || new Date().toISOString().replace('T', ' ').slice(0, 19);
+    if (!isNewContact && duplicateOf(c.id, m.direction === 'out' ? 'out' : 'in', m.body, sentAt, m.ext_id ? String(m.ext_id) : null))
+      return { contactId: c.id, isNewContact, isNewMessage: false };
     dbRun('INSERT INTO ll_messages (contact_id,direction,body,sent_at,ext_id) VALUES (?,?,?,?,?)',
       [c.id, m.direction === 'out' ? 'out' : 'in', String(m.body || '').slice(0, 20000), sentAt, m.ext_id ? String(m.ext_id) : null]);
     dbRun(`UPDATE ll_contacts SET last_message_at = MAX(COALESCE(last_message_at, ''), ?), updated_at = CURRENT_TIMESTAMP,
@@ -230,7 +308,7 @@ function init(db, { dbAll, dbGet, dbRun }) {
   }
 
   return { stagesOf, adFor, importMessage, autoReplyIfFresh, contactSummary, parse, settingsOf, templatesOf, renderFor, addReply,
-           deleteContacts, expiredIds, purgeExpired, adCleanup };
+           deleteContacts, expiredIds, purgeExpired, adCleanup, sendOptions, pickVia, onQueued, kickQueued };
 }
 
 /**
@@ -258,14 +336,16 @@ function routes(app, ll, { dbAll, dbGet, dbRun, saveDb, requireAuth }) {
   app.get('/api/ll/contacts/:id', guard, (req, res) => {
     const c = own('ll_contacts', req.params.id, req.session.userId);
     if (!c) return res.status(404).json({ error: 'Interessent nicht gefunden' });
-    const messages = dbAll('SELECT id, direction, body, sent_at, status, error FROM ll_messages WHERE contact_id=? ORDER BY sent_at, id', [c.id]);
+    const messages = dbAll('SELECT id, direction, body, sent_at, status, error, via FROM ll_messages WHERE contact_id=? ORDER BY sent_at, id', [c.id]);
     const ad = c.ad_id ? dbGet('SELECT * FROM ll_ads WHERE id=?', [c.ad_id]) : null;
     const profile = ll.parse(c.profile_json, {});
     // Vorschläge nur für Angaben, die im Profil noch fehlen bzw. abweichen
     const suggestions = extract(messages.filter(m => m.direction === 'in').map(m => m.body))
       .filter(s => String(profile[s.field] || '').toLowerCase() !== String(s.value).toLowerCase());
     if (c.unread) dbRun('UPDATE ll_contacts SET unread=0 WHERE id=?', [c.id]);
-    res.json({ contact: { ...ll.contactSummary(c), unread: 0, notes: c.notes, profile }, ad, messages, suggestions });
+    const so = ll.sendOptions(req.session.userId, c);
+    res.json({ contact: { ...ll.contactSummary(c), unread: 0, notes: c.notes, profile }, ad, messages, suggestions,
+               send: { via: so.via, ext: so.ext, ext_fresh: so.ext_fresh, mail: so.mail, has_mail_ref: !!c.mail_ref, has_conv: !!c.conv_ref } });
   });
 
   // Ändern: Stufe, Daumen, Labels, Notizen, Name, Profil (Teilangaben werden zusammengeführt)

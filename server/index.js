@@ -20,6 +20,7 @@ const Categories = require('../public/js/categories');
 const Searches = require('./searches');
 const Landlord = require('./landlord');
 const LlExtension = require('./ll-extension');
+const LlMail = require('./ll-mail');
 const poller = require('./poller');
 const { pollSearchJob, checkExistingListings, detectPlatform, detectCategory, scrapeListing, validateSearchUrl, isUrlAllowed, safeAgentFor, safeHttpsAgent } = require('./poller');
 const mailer     = require('./mailer');
@@ -402,6 +403,8 @@ async function initDb() {
   migrate("ALTER TABLE users       ADD COLUMN landlord        INTEGER DEFAULT 0");
   ll = Landlord.init(db, { dbAll, dbGet, dbRun });
   LlExtension.init(db);
+  LlMail.init(db);
+  llMail = LlMail.create(ll, { dbAll, dbGet, dbRun, saveDb: (...a) => saveDb(...a), dataDir: path.dirname(dbPath) });
   db.exec(`
     CREATE TABLE IF NOT EXISTS saved_searches (
       id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -869,6 +872,12 @@ const { guard: llGuard } = Landlord.routes(app, llProxy, { dbAll, dbGet, dbRun, 
 LlExtension.routes(app, llProxy, { dbAll, dbGet, dbRun, saveDb: (...a) => saveDb(...a), guard: llGuard,
   pairLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
     message: { error: 'Zu viele Kopplungsversuche – bitte in ein paar Minuten erneut versuchen' } }) });
+
+// E-Mail-Postfach des Vermieters (server/ll-mail.js); llMail wird in initDb angelegt
+let llMail = null;
+LlMail.routes(app, new Proxy({}, { get: (_, k) => llMail[k] }), { dbGet, dbRun, saveDb: (...a) => saveDb(...a), guard: llGuard, dataDir: path.dirname(dbPath),
+  testLimiter: rateLimit({ windowMs: 15 * 60 * 1000, max: 15, standardHeaders: true, legacyHeaders: false,
+    message: { error: 'Zu viele Verbindungsversuche – bitte in ein paar Minuten erneut versuchen' } }) });
 
 app.put('/api/user/landlord', requireAuth, (req, res) => {
   const enabled = req.body?.enabled === true;
@@ -2870,6 +2879,9 @@ function startScheduler() {
   const llPurge = () => { try { const n = ll.purgeExpired(); if (n) { saveDb(); console.log(`[Vermieter] ${n} Interessenten nach Ablauf der Aufbewahrung gelöscht`); } }
                           catch (e) { console.error('[Vermieter] Aufbewahrung:', e.message); } };
   setTimeout(() => { llPurge(); setInterval(llPurge, 6 * 60 * 60 * 1000); }, 2 * 60 * 1000);
+  // Vermieter: E-Mail-Postfächer alle 5 Minuten abrufen
+  const llMailTick = () => llMail.tickAll().catch(e => console.error('[E-Mail]', e.message));
+  setTimeout(() => { llMailTick(); setInterval(llMailTick, LlMail.INTERVAL_MIN * 60 * 1000); }, 60 * 1000);
 
   // Status check: every 6 hours
   setTimeout(() => { runStatusCheck(); setInterval(runStatusCheck, 6 * 60 * 60 * 1000); }, 5 * 60 * 1000);
