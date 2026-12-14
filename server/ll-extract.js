@@ -28,6 +28,27 @@ function snippetAt(text, index, len) {
 // "keine Bürgschaft", "ohne Haustiere": Verneinung kurz vor dem Treffer
 const negated = (text, index) => /\b(kein|keine|keinen|keiner|ohne|nicht)\b[^.!?\n]{0,18}$/i.test(text.slice(Math.max(0, index - 30), index));
 
+// "Haustiere habe ich keine", "Bürgschaft ist nicht möglich": Verneinung direkt nach dem Treffer (nur im selben Satzteil)
+const negatedAfter = (text, end) => /^[^.!?;,\n]{0,25}?\b(keine?|keinen|nicht|nein)\b/i.test(text.slice(end));
+// Fragen des Interessenten ("Sind Haustiere erlaubt?", "Brauchen Sie eine Bürgschaft?") sind keine Angaben über ihn.
+// Gilt, wenn der Satz mit ? endet und mit einem Fragewort beginnt oder etwas Erlaubnis-/Bedarfsartiges enthält.
+const QUESTION_START = /^(sind|ist|darf|dürfen|kann|können|brauch\w*|gibt|muss|müssen|wäre|wären|würde|ob|wie|was|wann|wo|welche\w*|erlaubt|gibt es)\b/i;
+const QUESTION_WORDS = /\b(erlaubt|gestattet|möglich|nötig|notwendig|erforderlich|benötig\w*|brauch\w*|verlangt|verlangen|pflicht|ok|okay|in ordnung)\b/i;
+function inQuestion(text, from, to) {
+  let a = from; while (a > 0 && !/[.!?\n]/.test(text[a - 1])) a--;        // Satzanfang
+  const rest = text.slice(to), e = rest.search(/[.!?]+(?=\s|$)|\n/);          // Satzende
+  const end = e < 0 ? text.length : to + e;
+  if (text[end] !== '?') return false;
+  const sentence = text.slice(a, end);
+  return QUESTION_START.test(sentence.trim()) || QUESTION_WORDS.test(sentence);
+}
+// "ab 15.30 Uhr", "von 9.30 bis 11": Uhrzeit, kein Einzugsdatum
+function realDate(v, rest) {
+  if (/^\s*(uhr\b|h\b|bis\b|-\s*\d|:)/i.test(rest)) return false;
+  const m = /^(\d{1,2})\.\s?(\d{1,2})/.exec(v);
+  return !m || (+m[1] >= 1 && +m[1] <= 31 && +m[2] >= 1 && +m[2] <= 12);
+}
+
 function display(field, value, note) {
   if (value === 'yes') return note ? `Ja (${note})` : 'Ja';
   if (value === 'no') return 'Nein';
@@ -38,6 +59,7 @@ function display(field, value, note) {
 function extract(messages) {
   const out = [];
   const add = (field, value, note, text, m) => {
+    if (!['phone', 'email', 'move_in', 'income'].includes(field) && inQuestion(text, m.index, m.index + m[0].length)) return;
     const hit = out.find(o => o.field === field && String(o.value).toLowerCase() === String(value).toLowerCase());
     if (hit) {   // gleiche Angabe nochmal: Einzelheiten zusammenführen (Hund + Katze)
       if (note && !(hit.note || '').toLowerCase().split(', ').includes(note.toLowerCase())) { hit.note = hit.note ? `${hit.note}, ${note}` : note; hit.display = display(field, value, hit.note); }
@@ -60,14 +82,14 @@ function extract(messages) {
     const dateRe = new RegExp(`\\b(?:ab|zum|von|einziehen am|einzug(?:\\s+am)?)\\s+(?:dem\\s+)?(\\d{1,2}\\.\\s?(?:\\d{1,2}\\.?(?:\\d{2,4})?|${MONTH_RE}(?:\\s+\\d{4})?)|${MONTH_RE}(?:\\s+\\d{4})?)`, 'gi');
     while ((m = dateRe.exec(text))) {
       const v = m[1].trim();
-      if (/^\d{1,2}\.\s?\d{1,2}/.test(v) || new RegExp(MONTH_RE, 'i').test(v)) add('move_in', v, '', text, m);
+      if ((/^\d{1,2}\.\s?\d{1,2}/.test(v) || new RegExp(MONTH_RE, 'i').test(v)) && realDate(v, text.slice(m.index + m[0].length))) add('move_in', v, '', text, m);
     }
     // Kostenübernahme (Amt zahlt)
     const covRe = /\b(jobcenter|bürgergeld|grundsicherung|wohngeld|sozialamt|bafög)\b/gi;
-    while ((m = covRe.exec(text))) if (!negated(text, m.index)) add('cost_coverage', 'yes', cap(m[1]), text, m);
+    while ((m = covRe.exec(text))) if (!negated(text, m.index) && !negatedAfter(text, m.index + m[0].length)) add('cost_coverage', 'yes', cap(m[1]), text, m);
     // Bürgschaft
     const guaRe = /\b(bürgschaft|bürge|bürgin)\b/gi;
-    while ((m = guaRe.exec(text))) add('guarantor', negated(text, m.index) ? 'no' : 'yes', '', text, m);
+    while ((m = guaRe.exec(text))) add('guarantor', negated(text, m.index) || negatedAfter(text, m.index + m[0].length) ? 'no' : 'yes', '', text, m);
     // Personen
     const persRe = /\b(?:zu (zweit|dritt|viert)|(\d|zwei|drei|vier|fünf|sechs)\s+personen|mit meine[rm]\s+(?:freundin|freund|partnerin|partner|frau|mann|ehemann|ehefrau|lebensgefährt(?:in|e)))\b/gi;
     while ((m = persRe.exec(text))) add('persons', m[1] ? { zweit: 2, dritt: 3, viert: 4 }[m[1].toLowerCase()] : m[2] ? num(m[2]) : 2, '', text, m);
@@ -90,11 +112,16 @@ function extract(messages) {
     while ((m = petRe.exec(text))) {
       if (negated(text, m.index)) continue;
       const w = m[1].toLowerCase();
+      if (/^haustier/.test(w) && negatedAfter(text, m.index + m[0].length)) { add('pets', 'no', '', text, m); continue; }   // "Haustiere habe ich keine"
       add('pets', 'yes', /^haustier/.test(w) ? '' : cap(w), text, m);
     }
-    // Rauchen
-    const smokeRe = /\b(nichtraucher(?:in)?|raucher(?:in)?|rauche\s+nicht|nicht\s+rauche)\b/gi;
-    while ((m = smokeRe.exec(text))) add('smoker', /^nicht|nicht/i.test(m[1]) ? 'no' : 'yes', '', text, m);
+    // Rauchen: "Nichtraucher", "Nicht-Raucherin", "kein Raucher", "rauche nicht" → Nein; "Raucher" → Ja
+    const smokeRe = /\b(nicht[-\s]?raucher(?:in)?|raucher(?:in)?|(?:ich|wir)?\s*rauch(?:e|en)\s+nicht|nicht\s+rauch(?:e|en)|rauchfrei)\b/gi;
+    while ((m = smokeRe.exec(text))) {
+      const w = m[1].toLowerCase();
+      const no = /nicht|rauchfrei/.test(w) || negated(text, m.index) || /^\W{0,3}(nein)\b/i.test(text.slice(m.index + m[0].length));
+      add('smoker', no ? 'no' : 'yes', '', text, m);
+    }
   }
   return out;
 }

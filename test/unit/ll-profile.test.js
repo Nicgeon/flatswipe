@@ -20,6 +20,23 @@ const by = list => Object.fromEntries(list.map(s => [s.field, s]));
   ok(s.pets.value === 'yes' && s.pets.note === 'Hund, Katze', 'mehrere Tiere → eine Angabe mit Einzelheit: ' + s.pets.note);
   ok(extract(['Wie viel Kaution? Gruß Kim']).length === 0, 'harmlose Nachricht liefert nichts');
 
+  // Verneinung in allen Wortstellungen, Fragen sind keine Angaben, Uhrzeiten sind keine Einzugsdaten
+  const one = (text, field) => { const hit = extract([text]).find(x => x.field === field); return hit ? hit.value : undefined; };
+  ok(one('Ich bin kein Raucher.', 'smoker') === 'no', '"kein Raucher" → Nein');
+  ok(one('Nicht-Raucherin hier.', 'smoker') === 'no' && one('Wir sind Nichtraucher.', 'smoker') === 'no', '"Nicht-Raucherin", "Nichtraucher" → Nein');
+  ok(one('Wir rauchen nicht.', 'smoker') === 'no' && one('Ich rauche nicht.', 'smoker') === 'no', '"rauchen nicht" → Nein');
+  ok(one('Ich bin Raucherin.', 'smoker') === 'yes', '"Raucherin" → Ja');
+  ok(one('Haustiere habe ich keine.', 'pets') === 'no', '"Haustiere habe ich keine" → Nein');
+  ok(one('Wir haben eine Katze.', 'pets') === 'yes', '"Katze" → Ja');
+  ok(one('Eine Bürgschaft ist nicht möglich.', 'guarantor') === 'no', '"Bürgschaft ist nicht möglich" → Nein');
+  ok(one('Sind Haustiere erlaubt?', 'pets') === undefined, 'Frage nach Haustieren ist keine Angabe');
+  ok(one('Darf ich meinen Hund mitbringen?', 'pets') === undefined, 'Frage nach dem Hund ist keine Angabe');
+  ok(one('Brauchen Sie eine Bürgschaft?', 'guarantor') === undefined, 'Frage nach der Bürgschaft ist keine Angabe');
+  ok(one('Sind Sie Raucher?', 'smoker') === undefined, 'Frage nach dem Rauchen ist keine Angabe');
+  ok(one('Ich könnte ab 15.30 Uhr kommen.', 'move_in') === undefined && one('Besichtigung von 9.30 bis 11 Uhr?', 'move_in') === undefined, 'Uhrzeit ist kein Einzugsdatum');
+  ok(one('Ab 1.12. würde ich einziehen.', 'move_in') === '1.12.' && one('Ab Januar.', 'move_in') === 'Januar', 'echte Einzugsdaten bleiben');
+  ok(one('Ab 31.13. würde ich einziehen.', 'move_in') === undefined, 'Monat 13 gibt es nicht');
+
   // ── normalize: neue Form, alte Freitexte ──
   let n = Profile.normalize({});
   ok(n.profile.persons === null && n.profile.smoker === '' && n.profile.pets === '' && JSON.stringify(n.profile.docs) === '{}' && n.leftovers.length === 0, 'leeres Profil: alles offen');
