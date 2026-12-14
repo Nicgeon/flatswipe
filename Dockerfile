@@ -18,6 +18,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 
 COPY server/ ./server/
 COPY public/ ./public/
+COPY extension/ ./extension/
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 # sed strips Windows line endings (CRLF) in case the repo was checked out
 # on Windows — otherwise the shebang becomes "/bin/sh\r" and won't start.

@@ -129,6 +129,13 @@ function cmdDelete(db, out, identifier, confirm) {
   db.run('DELETE FROM push_subscriptions  WHERE user_id=?', id);
   db.run('DELETE FROM contacts            WHERE user_id=?', id);
   db.run('DELETE FROM notification_queue  WHERE user_id=?', id);
+  // Vermieter-Bereich: Interessenten samt Nachrichten, Anzeigen, Geräte, E-Mail-Postfach (mit verschlüsseltem Passwort)
+  for (const sql of ['DELETE FROM ll_messages WHERE contact_id IN (SELECT id FROM ll_contacts WHERE user_id=?)', 'DELETE FROM ll_contacts WHERE user_id=?',
+                     'DELETE FROM ll_ads WHERE user_id=?', 'DELETE FROM ll_stages WHERE user_id=?', 'DELETE FROM ll_templates WHERE user_id=?',
+                     'DELETE FROM ll_settings WHERE user_id=?', 'DELETE FROM ll_connections WHERE user_id=?', 'DELETE FROM ll_devices WHERE user_id=?',
+                     'DELETE FROM ll_mail_accounts WHERE user_id=?']) {
+    try { db.run(sql, id); } catch (_) {}   // Tabelle gibt es (noch) nicht
+  }
   db.run('UPDATE search_jobs     SET added_by=NULL WHERE added_by=?', id);
   db.run('UPDATE listing_sources SET added_by=NULL WHERE added_by=?', id);
   db.run('UPDATE groups_table    SET created_by=NULL WHERE created_by=?', id);

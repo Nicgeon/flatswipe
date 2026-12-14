@@ -70,6 +70,10 @@ That's it, Flatswipe now lives at <http://localhost:3000>. The first account you
 becomes admin – so be quick 😉 More admins: see [Admin CLI](#admin-cli).
 Images are built for `linux/amd64` and `linux/arm64` (hello, Raspberry Pi 👋): `:latest` is the newest
 release, `:beta` the newest pre-release (for the brave 🧪), `:vX.Y.Z` a fixed version.
+Renting something out and want Flatswipe to sort your Kleinanzeigen messages? Switch on the landlord mode
+in your profile and connect the Flatswipe browser extension (see the landlord area for instructions).
+What applicants write (phone, household size, smoker, pets, income …) is filled into their profile automatically –
+only into empty fields, marked "aus Nachricht", never over something you entered yourself.
 
 No Docker? Node.js 22, then `npm ci && npm start`.
 
@@ -87,6 +91,7 @@ Everything is optional; [`.env.example`](.env.example) has a commented template.
 | `VAPID_SUBJECT`, `VAPID_FILE` | Web push. The keys are generated and stored automatically |
 | `LLM_API_URL`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_API_KEY_HEADER` | Optional AI mode for messages (OpenAI-compatible chat API) |
 | `SCRAPER_USER_AGENT` | Browser user agent used to fetch the portals |
+| `LL_MAIL_ALLOW_PRIVATE` | `1` lets landlords connect a mail server in a private network (own server in the LAN). Off by default |
 
 ### Stay safe
 
@@ -94,7 +99,8 @@ Everything is optional; [`.env.example`](.env.example) has a commented template.
 - If you set your own `SESSION_SECRET`, make it long and random, e.g. `openssl rand -hex 32`.
   Placeholders like `changeme` are ignored.
 - The data volume (`/data`) holds the database, the session secret and the push keys – keep it private
-  and back it up.
+  and back it up. If landlords connect a mailbox, it also holds `credentials.key`, which encrypts their
+  mail passwords in the database: whoever has both files can read them.
 - Found a security issue? Please report it privately, see [SECURITY.md](SECURITY.md).
 
 ## Tests

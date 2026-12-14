@@ -99,16 +99,23 @@
   <nav class="app-nav">
     <div class="nav-logo"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#ws-mark"/></svg><span>Flat<b>Swipe</b></span></div>
     <div class="nav-actions">
+      <div class="mode-switch" id="mode-switch" role="tablist" aria-label="Modus" hidden>
+        <button type="button" role="tab" data-mode="search" aria-selected="true">Suchen</button>
+        <button type="button" role="tab" data-mode="landlord" aria-selected="false">Vermieten</button>
+      </div>
       <span class="swipe-counter" id="swipe-counter"><span id="remaining-count">0</span> übrig</span>
       <button id="account-btn" class="nav-avatar" type="button" aria-label="Mein Profil"><span id="nav-avatar">?</span></button>
     </div>
   </nav>
 
   <div class="tab-bar" role="navigation" aria-label="Hauptnavigation">
-    <button class="tab-nav active" data-tab="swipe"  data-view="swipe">  <span class="tab-icon i" data-icon="cards"></span><span>Swipen</span></button>
-    <button class="tab-nav"        data-tab="rated"  data-view="rated">  <span class="tab-icon i" data-icon="bookmark"></span><span>Bewertet</span></button>
-    <button class="tab-nav"        data-tab="search" data-view="jobs">   <span class="tab-icon i" data-icon="agent"></span><span>Suche</span></button>
-    <button class="tab-nav"        data-tab="groups" data-view="groups"> <span class="tab-icon i" data-icon="users"></span><span>Gruppen</span></button>
+    <button class="tab-nav active" data-tab="swipe"  data-view="swipe"  data-mode-only="search">  <span class="tab-icon i" data-icon="cards"></span><span>Swipen</span></button>
+    <button class="tab-nav"        data-tab="rated"  data-view="rated"  data-mode-only="search">  <span class="tab-icon i" data-icon="bookmark"></span><span>Bewertet</span></button>
+    <button class="tab-nav"        data-tab="search" data-view="jobs"   data-mode-only="search">   <span class="tab-icon i" data-icon="agent"></span><span>Suche</span></button>
+    <button class="tab-nav"        data-tab="groups" data-view="groups" data-mode-only="search"> <span class="tab-icon i" data-icon="users"></span><span>Gruppen</span></button>
+    <button class="tab-nav" data-tab="ll-inbox"     data-view="ll-inbox"     data-mode-only="landlord"><span class="tab-icon i" data-icon="chat"></span><span>Interessenten</span></button>
+    <button class="tab-nav" data-tab="ll-ads"       data-view="ll-ads"       data-mode-only="landlord"><span class="tab-icon i" data-icon="home"></span><span>Anzeigen</span></button>
+    <button class="tab-nav" data-tab="ll-templates" data-view="ll-templates" data-mode-only="landlord"><span class="tab-icon i" data-icon="file"></span><span>Vorlagen</span></button>
     <button class="tab-nav"        data-tab="me"     data-view="me">     <span class="tab-icon i" data-icon="profile"></span><span>Profil</span></button>
   </div>
 
@@ -265,6 +272,11 @@
           <span class="mh-text"><b>Konto &amp; Sicherheit</b><span>Name, E-Mail, Passwort</span></span>
           <span class="mh-chev i sm" data-icon="next"></span>
         </button>
+        <label class="mh-row mh-toggle" for="landlord-toggle">
+          <span class="mh-tile i" data-icon="home"></span>
+          <span class="mh-text"><b>Vermieter-Modus</b><span>Nachrichten von Interessenten zu deinen Anzeigen organisieren</span></span>
+          <input type="checkbox" id="landlord-toggle" class="toggle-cb" /><span class="toggle-switch"></span>
+        </label>
         <button class="mh-row" data-goto="admin" id="mh-admin-row" hidden>
           <span class="mh-tile i" data-icon="shield"></span>
           <span class="mh-text"><b>Nutzerverwaltung</b><span id="mh-admin-sub">Admin-Rechte vergeben</span></span>
@@ -361,6 +373,49 @@
     </div>
   </div>
 
+
+  <!-- ── VERMIETEN: Interessenten ───────────────────── -->
+  <div id="view-ll-inbox" class="view">
+    <div class="view-content ll-page">
+      <div class="page-head">
+        <div>
+          <h2 class="view-title">Interessenten</h2>
+          <p class="view-subtitle">Wer sich auf deine Anzeigen meldet – und wie weit ihr seid.</p>
+        </div>
+      </div>
+      <div class="ll-status">
+        <div id="ka-banner" class="ka-banner" hidden></div>
+        <div id="mail-banner" class="ka-banner" hidden></div>
+      </div>
+      <div id="ll-inbox-body"></div>
+    </div>
+  </div>
+
+  <!-- ── VERMIETEN: Anzeigen ──────────────────────────── -->
+  <div id="view-ll-ads" class="view">
+    <div class="view-content ll-page">
+      <div class="page-head">
+        <div>
+          <h2 class="view-title">Meine Anzeigen</h2>
+          <p class="view-subtitle">Deine Anzeigen bei Kleinanzeigen und ihre Interessenten.</p>
+        </div>
+      </div>
+      <div id="ll-ads-body"></div>
+    </div>
+  </div>
+
+  <!-- ── VERMIETEN: Vorlagen ──────────────────────────── -->
+  <div id="view-ll-templates" class="view">
+    <div class="view-content ll-page">
+      <div class="page-head">
+        <div>
+          <h2 class="view-title">Vorlagen</h2>
+          <p class="view-subtitle">Antworten mit Platzhaltern – auf Wunsch automatisch bei der ersten Nachricht.</p>
+        </div>
+      </div>
+      <div id="ll-templates-body"></div>
+    </div>
+  </div>
 
   <!-- ── ARCHIVE ──────────────────────────────────────── -->
   <div id="view-archive" class="view">
@@ -783,6 +838,276 @@
   </div>
 </div>
 
+<!-- ══ VERMIETEN: Interessent im Detail ═════════════════════ -->
+<div id="ll-contact" class="ll-contact" style="display:none" data-tab="thread">
+  <div class="ll-contact-inner" role="dialog" aria-modal="true" aria-labelledby="ll-c-name">
+    <header class="ll-c-head">
+      <button class="sub-back" id="ll-c-back" type="button" aria-label="Zurück"><span class="i" data-icon="back"></span></button>
+      <span class="ll-avatar lg" id="ll-c-avatar" aria-hidden="true"></span>
+      <div class="ll-c-title">
+        <h2 id="ll-c-name"></h2>
+        <div class="ll-c-sub"><span id="ll-c-ad"></span><span class="ll-pill" id="ll-c-chan"></span><span id="ll-c-since"></span></div>
+      </div>
+      <div class="ll-c-actions">
+        <label class="ll-stage-pick"><span class="ll-stage-dot" id="ll-c-dot"></span>
+          <select id="ll-c-stage" aria-label="Stufe"></select></label>
+        <button type="button" class="ll-thumb-btn up" data-thumb="1" aria-pressed="false" aria-label="Daumen hoch" title="Daumen hoch"><span class="i sm" data-icon="heart"></span></button>
+        <button type="button" class="ll-thumb-btn down" data-thumb="-1" aria-pressed="false" aria-label="Daumen runter" title="Daumen runter"><span class="i sm" data-icon="x"></span></button>
+        <div class="ll-more">
+          <button type="button" class="ll-thumb-btn" id="ll-c-more" aria-haspopup="menu" aria-expanded="false" aria-controls="ll-c-menu" aria-label="Weitere Aktionen" title="Weitere Aktionen"><span class="ll-dots" aria-hidden="true"><i></i><i></i><i></i></span></button>
+          <div class="ll-menu" id="ll-c-menu" role="menu" hidden>
+            <a role="menuitem" id="ll-c-print" href="#" target="_blank" rel="noopener"><span class="i sm" data-icon="file"></span>Drucken / als PDF</a>
+            <button type="button" role="menuitem" id="ll-c-delete" class="danger"><span class="i sm" data-icon="trash"></span>Interessent löschen</button>
+          </div>
+        </div>
+      </div>
+    </header>
+    <div class="ll-c-body">
+      <div class="ll-c-tabs" role="tablist">
+        <button type="button" role="tab" data-ll-tab="thread" aria-selected="true" class="only-narrow">Verlauf</button>
+        <button type="button" role="tab" data-ll-tab="profile" aria-selected="false">Profil</button>
+        <button type="button" role="tab" data-ll-tab="notes" aria-selected="false">Notizen</button>
+        <button type="button" role="tab" data-ll-tab="ad" aria-selected="false">Anzeige</button>
+      </div>
+      <section class="ll-c-pane ll-c-thread-col" data-pane="thread">
+        <div id="ll-c-thread" class="ll-thread"></div>
+        <div class="ll-reply">
+          <div class="ll-reply-top">
+            <select id="ll-c-tpl" aria-label="Vorlage einfügen"><option value="">Vorlage einfügen …</option></select>
+            <span class="ll-reply-hint" id="ll-c-reply-hint"></span>
+          </div>
+          <div class="ll-composer">
+            <textarea id="ll-c-reply" rows="3" maxlength="20000" placeholder="Antwort schreiben …" aria-label="Antwort"></textarea>
+            <div class="ll-reply-actions">
+              <button type="button" class="btn-ghost compact" id="ll-c-copy">Kopieren</button>
+              <button type="button" class="btn-secondary compact" id="ll-c-sent">Als gesendet festhalten</button>
+              <button type="button" class="btn-primary btn-compact" id="ll-c-send" hidden>Senden</button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="ll-c-pane ll-c-side" data-pane="profile">
+        <div id="ll-c-head-chips" class="ll-facts"></div>
+        <div id="ll-c-auto" class="ll-auto-note" hidden></div>
+        <div id="ll-c-suggest" class="ll-suggest"></div>
+        <div id="ll-c-profile" class="ll-profile"></div>
+      </section>
+      <section class="ll-c-pane ll-c-side" data-pane="notes">
+        <div class="ll-group-title">Labels</div>
+        <div id="ll-c-labels" class="ll-labels"></div>
+        <input type="text" id="ll-c-label-add" maxlength="30" placeholder="Label hinzufügen und Enter" aria-label="Label hinzufügen">
+        <div class="ll-group-title">Notizen</div>
+        <textarea id="ll-c-notes" rows="8" maxlength="5000" aria-label="Notizen"></textarea>
+      </section>
+      <section class="ll-c-pane ll-c-side" data-pane="ad">
+        <div id="ll-c-ad-info" class="ll-ad-info"></div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- Kleinanzeigen-Chat: Browser-Erweiterung einrichten -->
+<div id="ka-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="ka-title">
+    <div class="sheet-head"><h3 id="ka-title">Kleinanzeigen-Chat verbinden</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <p class="notify-sub">Die Flatswipe-Erweiterung läuft in <b>deinem</b> Browser, in dem du ganz normal bei Kleinanzeigen angemeldet bist.
+      Sie holt alle 5 Minuten neue Anfragen zu deinen Immobilien-Anzeigen hierher und verschickt deine Antworten – solange der Browser offen ist.
+      Flatswipe bekommt dafür kein Kleinanzeigen-Passwort, und die Erweiterung meldet dich nie selbst an.</p>
+
+    <div class="section-label">1 · Erweiterung installieren</div>
+    <a class="btn-secondary ka-dl" id="ka-download" href="/api/ll/ka/extension.zip" download>Erweiterung herunterladen (ZIP)</a>
+    <details class="ka-howto"><summary>Chrome, Edge, Brave</summary>
+      <ol><li>ZIP entpacken</li><li><code>chrome://extensions</code> öffnen (Edge: <code>edge://extensions</code>)</li>
+        <li><b>Entwicklermodus</b> einschalten</li><li><b>Entpackte Erweiterung laden</b> → den entpackten Ordner wählen</li></ol></details>
+    <details class="ka-howto"><summary>Firefox</summary>
+      <ol><li><code>about:debugging#/runtime/this-firefox</code> öffnen</li><li><b>Temporäres Add-on laden</b> → die ZIP-Datei wählen</li></ol>
+      <p class="notify-sub">So bleibt sie nur bis zum Neustart von Firefox. Eine signierte Fassung zum dauerhaften Installieren (auch für Firefox auf Android) folgt.</p></details>
+
+    <div class="section-label">2 · Koppeln</div>
+    <p class="notify-sub">Schlüssel erzeugen, kopieren und im Menü der Erweiterung (Flatswipe-Symbol in der Browserleiste) einfügen.</p>
+    <button type="button" class="btn-primary" id="ka-pair-new">Kopplungsschlüssel erzeugen</button>
+    <div id="ka-pair-box" class="ka-pair" hidden>
+      <input type="text" id="ka-pair-key" readonly aria-label="Kopplungsschlüssel">
+      <button type="button" class="btn-secondary compact" id="ka-pair-copy">Kopieren</button>
+      <small class="notify-sub" id="ka-pair-exp"></small>
+    </div>
+
+    <div class="section-label">Verbundene Geräte</div>
+    <div id="ka-devices"></div>
+    <p class="form-error" id="ka-error"></p>
+  </div>
+</div>
+
+<!-- E-Mail-Postfach (server/ll-mail.js) -->
+<div id="mail-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="mail-title">
+    <div class="sheet-head"><h3 id="mail-title">E-Mail-Postfach verbinden</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <p class="notify-sub">Flatswipe schaut alle 5 Minuten in deinen Posteingang und übernimmt <b>nur</b> Anfragen von Kleinanzeigen, ImmoScout24,
+      Immowelt und WG-Gesucht sowie Antworten von Interessenten, denen du schon geschrieben hast. Andere Mails werden weder gespeichert noch als gelesen markiert.
+      Deine Antworten gehen von deiner Adresse raus – bei Kleinanzeigen landen sie im Chat.</p>
+    <p class="notify-sub" id="mail-state"></p>
+    <form id="mail-form" autocomplete="off">
+      <div class="field-group"><label for="mail-email">E-Mail-Adresse</label><input type="email" id="mail-email" required maxlength="200" autocomplete="email" placeholder="du@beispiel.de"></div>
+      <div class="field-group"><label for="mail-preset">Anbieter</label><select id="mail-preset"><option value="">Andere (Server selbst eintragen)</option></select></div>
+      <p class="notify-sub mail-hint" id="mail-hint" hidden></p>
+      <div class="field-group"><label for="mail-pass">Passwort</label><input type="password" id="mail-pass" maxlength="500" autocomplete="new-password">
+        <small class="notify-sub" id="mail-pass-note" hidden>Leer lassen, um das gespeicherte Passwort zu behalten.</small></div>
+      <details id="mail-servers"><summary>Server und Benutzername</summary>
+        <div class="mail-grid">
+          <div class="field-group"><label for="mail-imap-host">Posteingang (IMAP)</label><input type="text" id="mail-imap-host" maxlength="253" placeholder="imap.beispiel.de"></div>
+          <div class="field-group"><label for="mail-imap-port">Port</label><input type="number" id="mail-imap-port" value="993" min="1" max="65535"></div>
+          <div class="field-group"><label for="mail-smtp-host">Postausgang (SMTP)</label><input type="text" id="mail-smtp-host" maxlength="253" placeholder="smtp.beispiel.de"></div>
+          <div class="field-group"><label for="mail-smtp-port">Port</label><input type="number" id="mail-smtp-port" value="465" min="1" max="65535"></div>
+        </div>
+        <div class="field-group"><label for="mail-user">Benutzername</label><input type="text" id="mail-user" maxlength="200" placeholder="meist die E-Mail-Adresse"></div>
+      </details>
+      <div class="field-group"><label for="mail-name">Absendername</label><input type="text" id="mail-name" maxlength="100" placeholder="z. B. Vera Muster"></div>
+      <label class="ll-doc"><input type="checkbox" id="mail-save-sent" checked> Kopie gesendeter Antworten im Ordner „Gesendet“ ablegen</label>
+      <p class="notify-sub">Wichtig für Kleinanzeigen: Verbinde das Postfach, mit dem du bei Kleinanzeigen angemeldet bist – nur von dieser Adresse kommen Antworten im Chat an.
+        Das Passwort liegt verschlüsselt auf dem Flatswipe-Server.</p>
+      <p class="form-error" id="mail-error"></p>
+      <div class="mail-actions">
+        <button type="submit" class="btn-primary" id="mail-save">Verbinden</button>
+        <button type="button" class="btn-secondary compact" id="mail-sync" hidden>Jetzt abrufen</button>
+        <button type="button" class="btn-ghost compact" id="mail-pause" hidden>Pausieren</button>
+        <button type="button" class="btn-ghost compact" id="mail-remove" hidden>Trennen</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Diagnose (zeichnet die Erweiterung auf) -->
+<div id="ka-diag-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="ka-diag-title">
+    <div class="sheet-head"><h3 id="ka-diag-title">Diagnose</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <p class="notify-sub">Im Menü der Erweiterung <b>Aufzeichnen</b> einschalten, dann bei Kleinanzeigen die Nachrichten öffnen, eine Unterhaltung öffnen
+      und eine kurze Antwort senden. Danach in der Erweiterung <b>An Flatswipe senden</b>. Aufgezeichnet wird nur der <b>Aufbau</b> der Anfragen –
+      Adressen ohne IDs, Feldnamen und Typen, keine Namen oder Texte. Bitte unten kopieren und weitergeben.</p>
+    <p class="notify-sub" id="ka-diag-when"></p>
+    <textarea id="ka-diag-out" rows="12" readonly aria-label="Ergebnis der Diagnose"></textarea>
+    <button type="button" class="btn-secondary" id="ka-diag-copy">Kopieren</button>
+  </div>
+</div>
+
+<!-- Interessent von Hand -->
+<div id="ll-add-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="ll-add-title">
+    <div class="sheet-head"><h3 id="ll-add-title">Interessent anlegen</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <div class="field-group"><label for="ll-add-name">Name</label><input type="text" id="ll-add-name" maxlength="100"></div>
+    <div class="field-group"><label for="ll-add-ad">Anzeige</label><select id="ll-add-ad"></select></div>
+    <div class="field-group"><label for="ll-add-msg">Nachricht oder Notiz (optional)</label><textarea id="ll-add-msg" rows="4" maxlength="20000"></textarea></div>
+    <button type="button" class="btn-primary" id="ll-add-save">Anlegen</button>
+    <p class="form-error" id="ll-add-error"></p>
+  </div>
+</div>
+
+<!-- Stufen anpassen -->
+<div id="ll-stages-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="ll-stages-title">
+    <div class="sheet-head"><h3 id="ll-stages-title">Stufen anpassen</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <p class="notify-sub">Umbenennen, Reihenfolge ändern, löschen oder neue Stufen ergänzen. „Zusage“ und „Absage“ zählen für die Aufbewahrung.</p>
+    <div id="ll-stages-list" class="ll-stages-list"></div>
+    <div class="inline-row"><div class="field-group" style="flex:1"><input type="text" id="ll-stage-new" maxlength="40" placeholder="Neue Stufe" aria-label="Neue Stufe"></div>
+      <button type="button" class="btn-secondary compact" id="ll-stage-add">Hinzufügen</button></div>
+  </div>
+</div>
+
+<!-- Anzeige eintragen -->
+<div id="ll-ad-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="ll-ad-sheet-title">
+    <div class="sheet-head"><h3 id="ll-ad-sheet-title">Anzeige eintragen</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <div class="field-group"><label for="ll-ad-title">Titel</label><input type="text" id="ll-ad-title" maxlength="200"></div>
+    <div class="field-group"><label for="ll-ad-ref">Anzeigennummer bei Kleinanzeigen (optional)</label><input type="text" id="ll-ad-ref" maxlength="30" inputmode="numeric"></div>
+    <button type="button" class="btn-primary" id="ll-ad-save">Speichern</button>
+    <p class="form-error" id="ll-ad-error"></p>
+  </div>
+</div>
+
+<!-- Export -->
+<div id="ll-export-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="ll-export-title">
+    <div class="sheet-head"><h3 id="ll-export-title">Exportieren</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <p class="notify-sub" id="ll-export-scope"></p>
+    <div class="field-group"><label for="ll-export-stage">Stufe</label><select id="ll-export-stage"></select></div>
+    <label class="ll-check"><input type="checkbox" id="ll-export-msgs"> Nachrichten in die Druckansicht aufnehmen</label>
+    <div class="ll-export-actions">
+      <a class="btn-secondary" id="ll-export-csv" href="#" download>Tabelle (CSV)</a>
+      <a class="btn-primary" id="ll-export-print" href="#" target="_blank" rel="noopener">Druckansicht / PDF</a>
+    </div>
+    <p class="notify-sub">Die Datei enthält persönliche Angaben der Interessenten – bitte nur so lange aufbewahren, wie du sie brauchst.</p>
+  </div>
+</div>
+
+<!-- Vorlage bearbeiten -->
+<div id="ll-tpl-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="ll-tpl-title">
+    <div class="sheet-head"><h3 id="ll-tpl-title">Vorlage</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <div class="field-group"><label for="ll-tpl-name">Name</label><input type="text" id="ll-tpl-name" maxlength="60"></div>
+    <div class="field-group"><label for="ll-tpl-body">Text</label>
+      <textarea id="ll-tpl-body" rows="9" maxlength="5000"></textarea>
+      <div class="ll-chips" id="ll-tpl-chips" aria-label="Platzhalter einfügen"></div></div>
+    <div class="field-group"><label for="ll-tpl-stage">Beim Senden verschieben nach</label>
+      <select id="ll-tpl-stage"></select>
+      <small class="notify-sub">Nur vorwärts – wer schon weiter ist, bleibt, wo er ist. Zusage und Absage gelten immer.</small></div>
+    <label class="ll-check"><input type="checkbox" id="ll-tpl-auto"> Automatisch als erste Antwort auf neue Anfragen</label>
+    <div id="ll-tpl-scope" class="ll-tpl-scope">
+      <label class="ll-check"><input type="radio" name="ll-tpl-scope" value="all" checked> für alle Anzeigen</label>
+      <label class="ll-check"><input type="radio" name="ll-tpl-scope" value="some"> nur für bestimmte Anzeigen</label>
+      <div id="ll-tpl-ads" class="ll-tpl-ads"></div>
+    </div>
+    <div class="section-label">Vorschau</div>
+    <pre class="ll-tpl-preview" id="ll-tpl-preview"></pre>
+    <p class="form-error" id="ll-tpl-warn"></p>
+    <p class="form-error" id="ll-tpl-error"></p>
+    <div class="ll-sheet-actions">
+      <button type="button" class="btn-ghost compact" id="ll-tpl-delete">Löschen</button>
+      <button type="button" class="btn-primary" id="ll-tpl-save">Speichern</button>
+    </div>
+  </div>
+</div>
+
+<!-- Besichtigungstermine einer Anzeige -->
+<div id="ll-slots-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="ll-slots-title">
+    <div class="sheet-head"><h3 id="ll-slots-title">Besichtigungstermine</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button></div>
+    <p class="notify-sub" id="ll-slots-ad"></p>
+    <div class="field-group"><label for="ll-slots-text">Ein Termin pro Zeile – erscheint in Vorlagen bei {termine}</label>
+      <textarea id="ll-slots-text" rows="6" maxlength="1000" placeholder="Di, 14.1., 18:00 Uhr&#10;Sa, 18.1., 11:00 Uhr"></textarea></div>
+    <button type="button" class="btn-primary" id="ll-slots-save">Speichern</button>
+  </div>
+</div>
+
+<!-- Willkommen nach der Registrierung -->
+<div id="welcome-sheet" class="modal sheet" style="display:none">
+  <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+    <div class="sheet-head">
+      <h3 id="welcome-title">Willkommen! Was möchtest du?</h3>
+      <button class="icon-btn" data-close-sheet aria-label="Schließen"><span class="i" data-icon="x"></span></button>
+    </div>
+    <p class="notify-sub">Du kannst beides wählen und es später im Profil ändern.</p>
+    <div class="goal-cards">
+      <button type="button" class="goal-card" data-goal="search" aria-pressed="true">
+        <span class="mh-tile i" data-icon="cards"></span>
+        <span><b>Etwas suchen</b><span>Wohnung, Auto oder anderes – Treffer kommen zum Swipen zu dir.</span></span>
+      </button>
+      <button type="button" class="goal-card" data-goal="landlord" aria-pressed="false">
+        <span class="mh-tile i" data-icon="home"></span>
+        <span><b>Vermieten</b><span>Nachrichten von Interessenten zu deinen Kleinanzeigen übersichtlich organisieren.</span></span>
+      </button>
+    </div>
+    <button id="welcome-next" class="btn-primary">Weiter</button>
+  </div>
+</div>
+
 <!-- Neue Suche (Bottom Sheet) -->
 <div id="search-sheet" class="modal sheet" style="display:none">
   <div class="modal-card sheet-card" role="dialog" aria-modal="true" aria-labelledby="search-sheet-title">
@@ -960,6 +1285,7 @@
 <script src="/js/theme.js"></script>
 <script src="/js/nav.js"></script>
 <script src="/js/app.js"></script>
+<script src="/js/landlord.js"></script>
 <script src="/js/profile.js"></script>
 </body>
 </html>

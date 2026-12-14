@@ -16,7 +16,10 @@ const { watchCsp, cspViolations } = require('../helpers/csp');
       await page.click('.auth-tabs [data-tab="register"]');
       await page.fill('#reg-username', 'Dana'); await page.fill('#reg-email', 'dana@x.de'); await page.fill('#reg-password', 'secret123');
       await page.click('#register-form button[type=submit]'); await page.waitForTimeout(1000);
-      ok(await page.evaluate(() => document.getElementById('search-sheet').style.display === 'flex') && /Willkommen/.test(await page.textContent('#search-sheet-title')), `${L}: after signing up, the welcome step asks what you are looking for`);
+      ok(await page.evaluate(() => document.getElementById('welcome-sheet').style.display === 'flex'), `${L}: after signing up, the welcome step asks what you want`);
+      ok((await page.getAttribute('[data-goal="search"]', 'aria-pressed')) === 'true' && (await page.getAttribute('[data-goal="landlord"]', 'aria-pressed')) === 'false', `${L}: "Etwas suchen" is preselected`);
+      await page.click('#welcome-next'); await page.waitForTimeout(500);
+      ok(await page.evaluate(() => document.getElementById('search-sheet').style.display === 'flex') && !(await page.isVisible('#mode-switch')), `${L}: "Weiter" → search form; no landlord switch`);
       await page.click('#search-welcome [data-close-sheet]'); await page.waitForTimeout(200);
       ok(await page.evaluate(() => document.getElementById('search-sheet').style.display !== 'flex'), `${L}: it can be skipped`);
       for (const [label, url] of [['Autos', 'https://www.kleinanzeigen.de/s-autos/bremen/c216l1r20'], ['Wohnungen', 'https://www.kleinanzeigen.de/s-wohnung-mieten/bremen/c203l1']]) {
