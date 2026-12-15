@@ -89,6 +89,8 @@ const KA = (() => {
 
   // Was Kleinanzeigen zu einer Ablehnung sagt, ohne Personenbezug: Statuscode, Art der Antwort und
   // (falls JSON) ein kurzer Grund. Die Nachricht selbst und Nummern in Adressen kommen nicht vor.
+  // Kopfzeilen, die bei jeder Antwort vorkommen und nichts darüber sagen, wer die Ablehnung ausgesprochen hat
+  const BORING = /^(date|content-(length|type|encoding|language)|connection|keep-alive|transfer-encoding|cache-control|pragma|expires|vary|alt-svc|alt-used|quic-version|strict-transport-security|x-(content-type-options|frame-options|xss-protection|firefox-http3)|referrer-policy|access-control-.*)$/i;
   async function describe(r) {
     const ct = r.headers.get('content-type') || '';
     const kind = /json/i.test(ct) ? 'JSON' : /html/i.test(ct) ? 'Webseite' : ct ? ct.split(';')[0].slice(0, 30) : 'leer';
@@ -98,8 +100,18 @@ const KA = (() => {
       const e = j && (Array.isArray(j.errors) ? j.errors[0] : j);
       const v = e && (e.message || e.error || e.title || e.detail || e.code || e.type);
       if (typeof v === 'string') reason = v.replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 90);
+    } else if (!/html/i.test(ct)) {
+      // Kurzer Klartext wie "Invalid CORS request" – nur wenn er wie eine Meldung aussieht (keine Zahlenreihen, keine Adressen)
+      const t = (await r.text().catch(() => '')).replace(/\s+/g, ' ').trim();
+      if (/^[\p{L} .,:;'"()_-]{1,80}$/u.test(t) && !/\d{5,}/.test(t)) reason = t;
     }
-    return `HTTP ${r.status}, ${kind}${reason ? `: ${reason}` : ''}`;
+    // Wer hat abgelehnt? Ohne Cross-Origin-Antwort stammt die Ablehnung meist von der Herkunftsprüfung des Servers,
+    // mit ihr aus der Anwendung. Nur Kopfzeilen-NAMEN (und Server-Name), keine Werte.
+    const names = [...r.headers.keys()].map(n => n.toLowerCase());
+    const extra = names.filter(n => !BORING.test(n)).slice(0, 8);
+    const srv = r.headers.get('server') || '';
+    const cors = names.includes('access-control-allow-origin') ? 'mit CORS-Antwort' : 'ohne CORS-Antwort';
+    return `HTTP ${r.status}, ${kind}${reason ? `: ${reason}` : ''}; ${cors}${extra.length ? `; Kopfzeilen: ${extra.join(', ')}` : ''}${/^[\w ./-]{1,40}$/.test(srv) ? `; Server: ${srv}` : ''}`;
   }
 
   // Ist dieser Browser bei Kleinanzeigen angemeldet? true | false | null (nicht feststellbar)

@@ -22,7 +22,7 @@ function fakeKa() {
     'ab1:2cd3ef:3gh4ij5k': { role: 'Buyer', cat: '195', buyerName: 'Ich selbst', adId: '3009999999', adTitle: 'Fremde Wohnung', messages: [msg('OUTBOUND', 'Ist das noch da?', 5)] },
     'zz9:8yy7xx:6ww5vv4u': { role: 'Seller', cat: '161', buyerName: 'Sofa-Käufer', adId: '3008888888', adTitle: 'Sofa', messages: [msg('INBOUND', 'Sofa noch da?', 5)] },
   };
-  const ka = { convs, msg, requests: [], sent: [], mode: 'ok', deny: null, phone: false };   // deny: '403' | '401out' (Senden wird abgelehnt)
+  const ka = { convs, msg, requests: [], sent: [], mode: 'ok', deny: null, phone: false };   // deny: '403' | 'cors' | '401out' (Senden wird abgelehnt)
   const last = c => c.messages[c.messages.length - 1];
   ka.handle = async route => {
     const req = route.request(), url = new URL(req.url());
@@ -42,6 +42,7 @@ function fakeKa() {
     if (h.authorization !== 'Bearer ' + TOKEN || h['x-ecg-user-agent'] !== 'messagebox-1') return json(401, { error: 'unauthorized' });
     const base = `/messagebox/api/users/${UID}/conversations`;
     if (url.pathname === '/user-trust/users/current/verifications/phone/required') return json(200, { required: ka.phone });
+    if (req.method() === 'POST' && ka.deny === 'cors') return route.fulfill({ status: 403, contentType: 'text/plain', headers: { 'x-gateway-request-id': 'r-1', server: 'envoy' }, body: 'Invalid CORS request' });
     if (req.method() === 'POST' && ka.deny) return ka.deny === '403' ? json(403, { message: 'Forbidden by policy' }) : json(401, { error: 'unauthorized' });
     if (req.method() === 'GET' && url.pathname === base) {
       ok_paging = url.searchParams.get('page') === '0';
@@ -148,6 +149,13 @@ let ok_paging = false;
        'denied while logged in (403): says so, with status and reason, not "not logged in": ' + km.error);
     ok(jm.status === 'failed' && jm.error === km.error && posts() === p0 + 1, 'the rest of the queue is not tried (one POST only), but reported');
     ok(!/Forbidden/.test(JSON.stringify(await sw.evaluate(() => chrome.storage.local.get('kaSeen')))), 'no response text stored in the sync marks');
+    // Ablehnung ohne JSON: Klartext, Kopfzeilen-Namen und ob eine CORS-Antwort dabei war helfen bei der Ursachensuche
+    ka.deny = 'cors';
+    await api('POST', `/api/ll/messages/${km.id}/retry`); await sw.evaluate(() => tick());
+    km = await msgOf(kim.id);
+    ok(km.status === 'failed' && /HTTP 403/.test(km.error) && /Invalid CORS request/.test(km.error) && /CORS-Antwort/.test(km.error) && /x-gateway-request-id/.test(km.error) && /Server: envoy/.test(km.error) && !/r-1/.test(km.error),
+       'plain-text 403: text, CORS flag (Playwright always adds the CORS header, so "mit"), header names and server name – but no header values: ' + km.error);
+    ka.deny = '403';
     ka.phone = true;
     await api('POST', `/api/ll/messages/${km.id}/retry`); await sw.evaluate(() => tick());
     km = await msgOf(kim.id);
