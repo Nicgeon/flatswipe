@@ -1,6 +1,6 @@
 {
   "name": "flatswipe",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Tinder-style Wohnungssuche",
   "license": "MIT",
   "main": "server/index.js",
