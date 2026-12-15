@@ -18,16 +18,16 @@
     "express-session": "^1.17.3",
     "helmet": "^8.3.0",
     "imapflow": "2.12.2",
-    "mailparser": "3.15.0",
+    "mailparser": "3.15.4",
     "memorystore": "^1.6.7",
     "node-fetch": "^2.7.0",
-    "nodemailer": "^10.0.16",
-    "sql.js": "^1.10.3",
+    "nodemailer": "^10.6.6",
+    "sql.js": "^1.17.0",
     "web-push": "^3.6.6"
   },
   "devDependencies": {
     "hoodiecrow-imap": "3.3.1",
-    "playwright": "1.63.0",
-    "smtp-server": "3.21.7"
+    "playwright": "1.66.0",
+    "smtp-server": "3.21.11"
   }
 }
